@@ -55,6 +55,9 @@ export function placeOnGrid(car, track, slot, totalCars) {
   car.prevS = s;
   car.totalProgress = s - track.length - slot * 0.1; // urutan grid terjaga (tanpa tie)
   car.lap = 1;
+  // Flag per-langkah harus nol saat start (kalau tidak, langkah pertama pass
+  // berikutnya memakai nilai basi dari balapan sebelumnya).
+  car.drifting = false; car.offTrack = false; car.slipstream = false; car.brakeHeld = false;
 }
 
 // Satu langkah fisika. input: {throttle 0..1, brake 0..1, steer -1..1, handbrake bool}

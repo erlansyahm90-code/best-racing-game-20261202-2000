@@ -1,17 +1,22 @@
 // BRAKE GHOST: titik pengereman terbaik pemain per tikungan direkam dan tampil
-// sebagai bola api kecil di aspal pada lap berikutnya. Mengerem tepat di bola itu
+// sebagai bola cyan kecil di aspal pada lap berikutnya. Mengerem tepat di bola itu
 // memberi "PERFECT BRAKE" + nitro 0,5 detik. Bola hilang bila ban rata-rata < 40%.
 import * as THREE from '../vendor/three.module.min.js';
 
 export function createBrakeGhost(track, scene) {
   const bestBrake = new Map(); // cornerIndex -> s (posisi mulai mengerem, paling dekat tikungan)
   const orbs = new Map(); // cornerIndex -> THREE.Mesh
-  const orbGeo = new THREE.SphereGeometry(0.9, 12, 8);
-  const orbMat = new THREE.MeshBasicMaterial({ color: 0xff3b1f });
+  const orbGeo = new THREE.SphereGeometry(1.2, 20, 14);
+  const orbMat = new THREE.MeshBasicMaterial({ color: 0x35d0ff });
   const haloMat = new THREE.MeshBasicMaterial({
-    color: 0xff7a2a, transparent: true, opacity: 0.35,
+    color: 0x35d0ff, transparent: true, opacity: 0.30,
   });
-  const haloGeo = new THREE.SphereGeometry(1.9, 12, 8);
+  const haloGeo = new THREE.SphereGeometry(2.5, 20, 14);
+  // Cincin penanda di aspal supaya orb terbaca sebagai titik rem, bukan titik jauh.
+  const ringGeo = new THREE.RingGeometry(2.4, 3.1, 24);
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: 0xffb020, transparent: true, opacity: 0.85, side: THREE.DoubleSide,
+  });
 
   function placeOrb(cornerIndex, s) {
     const p = track.pointAt(s);
@@ -21,7 +26,11 @@ export function createBrakeGhost(track, scene) {
       const core = new THREE.Mesh(orbGeo, orbMat);
       const halo = new THREE.Mesh(haloGeo, haloMat);
       halo.name = 'halo';
-      orb.add(core); orb.add(halo);
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = -0.62;
+      ring.name = 'ring';
+      orb.add(core); orb.add(halo); orb.add(ring);
       orb.position.set(p.pos.x, 0.7, p.pos.z);
       scene.add(orb);
       orbs.set(cornerIndex, orb);
@@ -73,7 +82,7 @@ export function createBrakeGhost(track, scene) {
         const pulse = 1 + Math.sin(time * 6) * 0.18;
         orb.scale.set(pulse, pulse, pulse);
         const halo = orb.getObjectByName('halo');
-        if (halo) halo.material.opacity = 0.25 + Math.sin(time * 6) * 0.12;
+        if (halo) halo.material.opacity = 0.28 + Math.sin(time * 6) * 0.10;
       }
     }
   }
@@ -89,6 +98,16 @@ export function createBrakeGhost(track, scene) {
     }
   }
 
+  // Paksa orb ke titik ideal (34 m sebelum apeks) untuk staging cover: titik rem
+  // terbaik "lap sebelumnya" yang deterministik, supaya orb selalu di depan mobil.
+  function forceSeedForShot(cornerIndex, trackLength) {
+    const corner = track.corners[cornerIndex];
+    if (!corner) return;
+    const s = (corner.s - 34 + trackLength) % trackLength;
+    bestBrake.set(cornerIndex, { s, dist: 34 });
+    placeOrb(cornerIndex, s);
+  }
+
   function nextCorner(car) {
     let best = null; let bestDist = Infinity;
     for (const corner of track.corners) {
@@ -99,5 +118,17 @@ export function createBrakeGhost(track, scene) {
     return { corner: best, dist: bestDist };
   }
 
-  return { bestBrake, recordBraking, checkPerfectStart, update, seedForShot, nextCorner };
+  // Reset ghost (balapan baru): titik rem terbaik lap sebelumnya tidak berlaku.
+  function reset() {
+    bestBrake.clear();
+    for (const orb of orbs.values()) orb.visible = false;
+  }
+
+  // Posisi orb sebuah tikungan (untuk label layar di HUD); null bila belum ada orb.
+  function orbPosition(cornerIndex) {
+    const orb = orbs.get(cornerIndex);
+    return orb && orb.visible ? orb.position.clone() : null;
+  }
+
+  return { bestBrake, recordBraking, checkPerfectStart, update, seedForShot, forceSeedForShot, nextCorner, orbPosition, reset };
 }

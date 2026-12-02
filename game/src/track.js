@@ -19,7 +19,7 @@ const CONTROL_POINTS = [
 export const CORNER_NAMES = [
   'Tikungan Mercusuar', 'S Dermaga', 'Jembatan Senja', 'Tikungan Tangki',
   'Blind Crest Bukit Pasir', 'Hairpin Teluk', 'Chicane Nelayan', 'Tikungan Ombak',
-  'Decreasing Radius Karang', 'Tikungan Senja', 'S-Bend Pelabuhan', 'Garis Finis',
+  'Decreasing Radius Karang', 'Tikungan Senja', 'S-Bend Pelabuhan', 'Tikungan Pesisir',
 ];
 
 function mulberry32(seed) {

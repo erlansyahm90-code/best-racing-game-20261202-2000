@@ -29,9 +29,9 @@ export function createTelemetry() {
       ? `${data.nextCorner.corner.name} — ${Math.round(data.nextCorner.dist)} m — belok ${data.nextCorner.corner.dir}`
       : '—');
     set('tel-brake-ideal', data.idealBrake !== null
-      ? `${Math.round(data.idealBrake)} m sebelum apeks` : 'belum terekam');
+      ? `${data.idealBrake.toFixed(2)} m sebelum apeks` : 'belum terekam');
     set('tel-brake-actual', data.actualBrake !== null
-      ? `${Math.round(data.actualBrake)} m sebelum apeks` : '—');
+      ? `${data.actualBrake.toFixed(2)} m sebelum apeks` : '—');
     set('tel-brake-delta', data.idealBrake !== null && data.actualBrake !== null
       ? `${fmtDelta(data.actualBrake - data.idealBrake)} (positif = rem terlalu awal)` : '—');
     set('tel-tyre', `FL ${data.tyre[0].toFixed(0)}%  FR ${data.tyre[1].toFixed(0)}%  `
@@ -46,7 +46,15 @@ export function createTelemetry() {
     set('tel-fuel', `${data.fuel.toFixed(0)}% — ${data.fuel > 20 ? 'cukup untuk finis' : 'HEMAT GAS!'}`);
     set('tel-speed', `${Math.round(data.speed * 3.6)} km/jam  •  top ${Math.round(data.topSpeed * 3.6)} km/jam`);
     set('tel-damage', `${data.damage.toFixed(0)}% — power −${(data.damage * 0.4).toFixed(1)}%`);
-    set('tel-why', data.why);
+    // Judul mengikuti isi: bila tidak ada faktor pelambat, panel menjelaskan
+    // kenapa mobil SECEPAT ini — bukan "mengapa melambat" dengan jawaban kosong.
+    const title = document.getElementById('telemetry-title');
+    if (title) {
+      title.textContent = data.why && data.why.slowing
+        ? 'TELEMETRI INSINYUR — MENGAPA MOBILMU MELAMBAT?'
+        : 'TELEMETRI INSINYUR — MENGAPA MOBILMU SECEPAT INI?';
+    }
+    set('tel-why', data.why ? data.why.text : '—');
   }
 
   return { toggle, isOpen, update };

@@ -77,6 +77,75 @@ const confetti = (() => {
   return pts;
 })();
 
+// Jejak selip + debu drift (P5): jejak ban gelap yang menetap di aspal + awan debu
+// supaya drift dan kecepatan terbaca di frame tanpa suara.
+const SKID_MAX = 240;
+const skidPool = [];
+{
+  const geo = new THREE.PlaneGeometry(0.55, 1.5);
+  const mat = new THREE.MeshBasicMaterial({ color: 0x0a0a0c, transparent: true, opacity: 0.55 });
+  for (let i = 0; i < SKID_MAX; i += 1) {
+    const m = new THREE.Mesh(geo, mat);
+    m.rotation.x = -Math.PI / 2;
+    m.position.y = -10;
+    m.visible = false;
+    scene.add(m);
+    skidPool.push(m);
+  }
+}
+let skidIdx = 0;
+let skidTick = 0;
+const DUST_MAX = 120;
+const dustGeo = new THREE.BufferGeometry();
+const dustPos = new Float32Array(DUST_MAX * 3);
+const dustLife = new Float32Array(DUST_MAX);
+for (let i = 0; i < DUST_MAX; i += 1) dustPos[i * 3 + 1] = -10;
+dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+const dust = new THREE.Points(dustGeo, new THREE.PointsMaterial({
+  color: 0xc9b18a, size: 1.6, transparent: true, opacity: 0.55,
+}));
+scene.add(dust);
+let dustIdx = 0;
+
+function leaveSkidAndDust(car) {
+  // Dua jejak roda belakang + partikel debu per langkah saat drift.
+  const fx = Math.sin(car.heading); const fz = Math.cos(car.heading);
+  const rx = Math.cos(car.heading); const rz = -Math.sin(car.heading);
+  for (const side of [-0.95, 0.95]) {
+    const m = skidPool[skidIdx % SKID_MAX]; skidIdx += 1;
+    m.position.set(car.pos.x - fx * 1.45 + rx * side, 0.09, car.pos.z - fz * 1.45 + rz * side);
+    m.rotation.z = car.heading;
+    m.visible = true;
+  }
+  for (let k = 0; k < 2; k += 1) {
+    const i = dustIdx % DUST_MAX; dustIdx += 1;
+    dustPos[i * 3] = car.pos.x - fx * 1.6 + (Math.random() - 0.5) * 1.5;
+    dustPos[i * 3 + 1] = 0.4 + Math.random() * 0.5;
+    dustPos[i * 3 + 2] = car.pos.z - fz * 1.6 + (Math.random() - 0.5) * 1.5;
+    dustLife[i] = 1.2;
+  }
+  dustGeo.attributes.position.needsUpdate = true;
+}
+
+function updateDust(dt) {
+  let any = false;
+  for (let i = 0; i < DUST_MAX; i += 1) {
+    if (dustLife[i] > 0) {
+      dustLife[i] -= dt;
+      dustPos[i * 3 + 1] += dt * 1.5;
+      if (dustLife[i] <= 0) dustPos[i * 3 + 1] = -10;
+      any = true;
+    }
+  }
+  if (any) dustGeo.attributes.position.needsUpdate = true;
+}
+
+function clearSkids() {
+  for (const m of skidPool) { m.visible = false; m.position.y = -10; }
+  for (let i = 0; i < DUST_MAX; i += 1) { dustLife[i] = 0; dustPos[i * 3 + 1] = -10; }
+  dustGeo.attributes.position.needsUpdate = true;
+}
+
 let phase = 'title'; // title | countdown | race | finished | paused
 let raceTime = 0;
 let countdownT = 0;
@@ -130,6 +199,8 @@ function resetRace() {
   message = null;
   results = null;
   prevBrake = false;
+  clearSkids();
+  ghost.reset();
   hud.hideResults();
   confetti.visible = false;
   document.getElementById('menu').style.display = 'none';
@@ -161,15 +232,27 @@ function setMessage(text, color = '#ffffff', seconds = 2) {
   messageUntil = raceTime + seconds;
 }
 
-function whySlowing(car) {
-  if (car.offTrack) return 'Keluar trek: drag +5,5 m/s², ban terkikis 0,5%/dtk.';
-  if (car.drifting) return 'Drift aktif: ban terkikis 0,85%/dtk, grip lateral rendah.';
+function whySlowing(car, brakeDelta) {
+  // Mengembalikan {text, slowing}: slowing=true bila ada faktor yang menahan mobil.
+  // Bila tidak ada faktor pelambat, teksnya menjelaskan kenapa mobil SECEPAT ini
+  // (judul panel ikut berubah) — tidak pernah lagi "mengapa melambat: tidak ada".
   const avg = (car.tyre[0] + car.tyre[1] + car.tyre[2] + car.tyre[3]) / 4;
-  if (avg < 55) return `Ban aus (${avg.toFixed(0)}%): grip −${((100 - avg) * 0.28).toFixed(1)}%, rem lebih awal.`;
-  if (car.fuel < 20) return 'Bahan bakar menipis: hemat gas, power turun bila habis.';
-  if (car.slipstream) return 'Slipstream: drag −45% di belakang lawan.';
-  if (car.damage > 10) return `Damage ${car.damage.toFixed(0)}%: power −${(car.damage * 0.4).toFixed(1)}%.`;
-  return 'Akselerasi penuh — tidak ada yang memperlambat mobil.';
+  if (car.offTrack) return { text: 'Keluar trek: drag +5,5 m/s², ban terkikis 0,5%/dtk.', slowing: true };
+  if (car.drifting) return { text: 'Drift aktif: ban terkikis 0,85%/dtk, grip lateral rendah.', slowing: true };
+  if (avg < 55) return { text: `Ban aus (${avg.toFixed(0)}%): grip −${((100 - avg) * 0.28).toFixed(1)}%, rem lebih awal.`, slowing: true };
+  if (car.fuel < 20) return { text: 'Bahan bakar menipis: hemat gas, power turun bila habis.', slowing: true };
+  if (car.damage > 10) return { text: `Damage ${car.damage.toFixed(0)}%: power −${(car.damage * 0.4).toFixed(1)}%.`, slowing: true };
+  if (brakeDelta !== null && brakeDelta > 0.5) {
+    return {
+      text: `Rem terlalu awal +${brakeDelta.toFixed(2)} m dari titik ideal — kehilangan waktu di tikungan; rem lebih dekat ke bola ghost.`,
+      slowing: true,
+    };
+  }
+  if (car.slipstream) return { text: 'Slipstream: drag −45% di belakang lawan — itu yang membuatmu secepat ini.', slowing: false };
+  return {
+    text: `Akselerasi penuh: rem di titik ideal, ban masih ${avg.toFixed(0)}%, tidak ada yang menahan mobil.`,
+    slowing: false,
+  };
 }
 
 function finishRace() {
@@ -190,8 +273,11 @@ function finishRace() {
 
 function stepRace(dt) {
   raceTime += dt;
+  // Acuan rubber-band = pemimpin balapan saat ini (supaya LAPANGAN yang rapat,
+  // bukan hanya jarak ke pemain).
+  const leader = positions()[0];
   // Input pemain (atau autopilot saat staged shot).
-  const input = game.autopilot ? autopilotInput(player, track, player) : playerInput();
+  const input = game.autopilot ? autopilotInput(player, track, leader, player) : playerInput();
   // Perfect Brake: transisi rem off -> on tepat di bola ghost.
   if (input.brake > 0.4 && !prevBrake) {
     const chk = ghost.checkPerfectStart(player, track.length);
@@ -205,7 +291,7 @@ function stepRace(dt) {
   ghost.recordBraking(player, track.length);
 
   for (const car of cars) {
-    const inp = car === player ? input : aiInput(car, track, player, dt);
+    const inp = car === player ? input : aiInput(car, track, leader, dt, player);
     stepCar(car, dt, inp, track, raceTime);
     if (!car.finished && car.lap > TOTAL_LAPS) {
       car.finished = true;
@@ -215,6 +301,13 @@ function stepRace(dt) {
   resolveCollisions(cars);
   updateSlipstream(cars);
   ghost.update(raceTime, (player.tyre[0] + player.tyre[1] + player.tyre[2] + player.tyre[3]) / 4);
+
+  // Jejak selip + debu saat ada mobil yang drift (P5).
+  skidTick += 1;
+  if (skidTick % 3 === 0) {
+    for (const car of cars) if (car.drifting) leaveSkidAndDust(car);
+  }
+  updateDust(dt);
 
   // Suara.
   audio.setEngine(player.speed * 3.6, input.throttle, phase === 'race');
@@ -250,28 +343,100 @@ function updateCamera(dt) {
     camera.lookAt(0, 0, 0);
     return;
   }
+  if (cameraMode === 'cover-front') {
+    // Kamera garis finis: TETAP 20 m melewati garis finis, 4,5 m ke sisi
+    // (supaya garis tengah kuning tidak jadi "dinding"), 4,5 m tinggi supaya
+    // terlihat melewati atap rombongan ke orb di baliknya. Menatap pemain.
+    // FOV 58 (sedikit zoom) supaya rombongan 25–30 m di depan kamera tetap
+    // besar dan padat, bukan titik-titik di kejauhan.
+    const camPoint = track.pointAt(20);
+    camera.position.set(
+      camPoint.pos.x + camPoint.nor.x * 4.5, 4.5,
+      camPoint.pos.z + camPoint.nor.z * 4.5,
+    );
+    camera.lookAt(
+      player.pos.x + Math.sin(player.heading) * 5, 1.2,
+      player.pos.z + Math.cos(player.heading) * 5,
+    );
+    camera.fov += (58 - camera.fov) * Math.min(1, dt * 2);
+    camera.updateProjectionMatrix();
+    return;
+  }
   const fx = Math.sin(player.heading);
   const fz = Math.cos(player.heading);
-  // Mode cover: kamera 3/4 dari belakang-kanan supaya mobil pemain dominan
-  // dan mobil yang membuntuti tidak menutupi frame.
+  // Mode cover: kamera 3/4 dari belakang-kanan, RENDAH & DEKAT supaya mobil pemain
+  // dominan dan jalan memenuhi frame (bukan tanah kosong).
   const rx = Math.cos(player.heading);
   const rz = -Math.sin(player.heading);
-  const side = cameraMode === 'cover' ? 4.5 : 0;
-  const dist = cameraMode === 'cover' ? 11 : 9.5;
-  const height = cameraMode === 'cover' ? 5.0 : 3.4;
+  const side = cameraMode === 'cover' ? 4.0 : 0;
+  const dist = cameraMode === 'cover' ? 8 : 9.5;
+  const height = cameraMode === 'cover' ? 3.0 : 3.4;
+  const lookDist = cameraMode === 'cover' ? 28 : 10;
   const tx = player.pos.x - fx * dist + rx * side;
   const tz = player.pos.z - fz * dist + rz * side;
   const k = cameraMode === 'dolly' ? Math.min(1, dt * 1.2) : Math.min(1, dt * 5);
   camera.position.x += (tx - camera.position.x) * k;
   camera.position.y += (height - camera.position.y) * k;
   camera.position.z += (tz - camera.position.z) * k;
-  camera.lookAt(player.pos.x + fx * 10, 1.2, player.pos.z + fz * 10);
+  camera.lookAt(player.pos.x + fx * lookDist, 1.2, player.pos.z + fz * lookDist);
   if (cameraMode === 'dolly' && phase === 'race') cameraMode = 'chase';
   if (cameraMode === 'cover') {
     // Sudut cover: sedikit lebih lebar agar 3+ mobil masuk frame.
     camera.fov += (70 - camera.fov) * Math.min(1, dt * 2);
     camera.updateProjectionMatrix();
   }
+}
+
+// Label DOM yang mengikuti objek 3D: nama pembalap di atas mobil pemain (P6)
+// dan label jarak di atas orb Brake Ghost tikungan berikutnya (P5).
+function projectLabels(nextCorner) {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  const place = (el, vec, yOff, text) => {
+    const v = vec.clone();
+    v.y += yOff;
+    // Arah pandang kamera = -Z dunia dari matrixWorld (sudah diperbarui oleh
+    // renderer.render sebelum projectLabels; getWorldDirection/quaternion
+    // sempat memberi arah terbalik).
+    const e = camera.matrixWorld.elements;
+    const fwd = new THREE.Vector3(-e[8], -e[9], -e[10]).normalize();
+    const dot = v.clone().sub(camera.position).dot(fwd);
+    el.dataset.dot = dot.toFixed(1);
+    el.dataset.cam = `${camera.position.x.toFixed(0)},${camera.position.y.toFixed(0)},${camera.position.z.toFixed(0)}`;
+    el.dataset.orb = `${vec.x.toFixed(0)},${vec.y.toFixed(0)},${vec.z.toFixed(0)}`;
+    el.dataset.fwd = `${fwd.x.toFixed(2)},${fwd.y.toFixed(2)},${fwd.z.toFixed(2)}`;
+    if (dot <= 0) { el.style.display = 'none'; el.dataset.hide = 'behind'; return; }
+    v.project(camera);
+    el.dataset.ndc = `${v.x.toFixed(2)},${v.y.toFixed(2)},${v.z.toFixed(2)}`;
+    if (Math.abs(v.x) > 1 || Math.abs(v.y) > 1) { el.style.display = 'none'; el.dataset.hide = 'offscreen'; return; }
+    el.dataset.hide = 'ok';
+    el.style.display = 'block';
+    el.style.left = `${(v.x * 0.5 + 0.5) * w}px`;
+    el.style.top = `${(-v.y * 0.5 + 0.5) * h}px`;
+    if (text !== undefined) el.textContent = text;
+  };
+  place(document.getElementById('driver-label'),
+    player.pos, 2.4, `${player.spec.name} — ${player.spec.car}`);
+  const ghostEl = document.getElementById('ghost-label');
+  if (nextCorner.corner) {
+    // Orb TERDEKAT dari pemain (ke dua arah sepanjang trek): ke depan 5–130 m,
+    // atau ke belakang ≤100 m (terlihat dari kamera garis finis yang menatap
+    // balik ke rombongan — orb tikungan yang baru dilewati ada di balik mobil).
+    let bestCand = null;
+    for (let idx = 0; idx < track.corners.length; idx += 1) {
+      const best = ghost.bestBrake.get(idx);
+      if (!best) continue;
+      const orbPos = ghost.orbPosition(idx);
+      if (!orbPos) continue;
+      const dFwd = (((best.s - player.s) % track.length) + track.length) % track.length;
+      const dBack = track.length - dFwd;
+      const d = (dFwd >= 5 && dFwd <= 130) ? dFwd : (dBack <= 100 ? dBack : null);
+      if (d !== null && (!bestCand || d < bestCand.d)) bestCand = { d, orbPos };
+    }
+    if (bestCand) {
+      place(ghostEl, bestCand.orbPos, 2.6, `● BRAKE GHOST • ${Math.round(bestCand.d)} m`);
+    } else { ghostEl.style.display = 'none'; ghostEl.dataset.hide = 'noorb'; }
+  } else ghostEl.style.display = 'none';
 }
 
 function renderFrame() {
@@ -290,13 +455,17 @@ function renderFrame() {
     countdown, message: message && raceTime < messageUntil ? message : null,
     positions: pos, nextCorner,
   });
+  const idealBrake = nextCorner.corner ? 34 : null;
+  const actualBrake = (() => {
+    const best = nextCorner.corner ? ghost.bestBrake.get(nextCorner.corner.index) : undefined;
+    return best ? best.dist : null;
+  })();
+  const brakeDelta = (idealBrake !== null && actualBrake !== null)
+    ? actualBrake - idealBrake : null;
   telemetry.update({
     nextCorner,
-    idealBrake: nextCorner.corner ? 34 : null,
-    actualBrake: (() => {
-      const best = nextCorner.corner ? ghost.bestBrake.get(nextCorner.corner.index) : undefined;
-      return best ? best.dist : null;
-    })(),
+    idealBrake,
+    actualBrake,
     tyre: player.tyre,
     gapAhead, gapBehind,
     slipstream: player.slipstream,
@@ -306,7 +475,7 @@ function renderFrame() {
     speed: player.speed,
     topSpeed: player.topSpeedRun,
     damage: player.damage,
-    why: whySlowing(player),
+    why: whySlowing(player, brakeDelta),
   });
   // Confetti jatuh.
   if (confetti.visible) {
@@ -321,6 +490,7 @@ function renderFrame() {
   const lamp = scene.getObjectByName('lighthouseLamp');
   if (lamp) lamp.material.color.setHex(Math.sin(raceTime * 2) > 0 ? 0xffe9a8 : 0xcc9933);
   renderer.render(scene, camera);
+  projectLabels(nextCorner);
 }
 
 // API untuk shots.js (mode staged) dan pengujian.

@@ -93,7 +93,8 @@ export function createHud(track) {
       el('hud-pos').textContent = `${pos}/8`;
       el('hud-lap').textContent = `LAP ${Math.min(player.lap, TOTAL_LAPS)}/${TOTAL_LAPS}`;
       el('hud-speed').textContent = String(Math.round(player.speed * 3.6));
-      el('hud-time').textContent = fmtTime(raceTime);
+      el('hud-time').textContent = `TOTAL ${fmtTime(raceTime)}`;
+      el('hud-laptime').textContent = `LAP ${fmtTime(raceTime - player.lapStart)}`;
       el('hud-bestlap').textContent = `BEST ${fmtTime(player.bestLap)}`;
       el('hud-lastlap').textContent = `LAST ${fmtTime(player.lastLapTime)}`;
       // Gap ke depan / belakang dalam detik (jarak / kecepatan).
@@ -103,10 +104,10 @@ export function createHud(track) {
         ? (ahead.totalProgress - player.totalProgress) / Math.max(20, player.speed) : 0;
       const gapBehind = behind
         ? (player.totalProgress - behind.totalProgress) / Math.max(20, player.speed) : 0;
-      el('hud-gap').textContent = ahead
-        ? `GAP +${gapAhead.toFixed(2)} dtk` : 'P1 — MEMIMPIN';
-      el('hud-gap-behind').textContent = behind
-        ? `BELAKANG −${gapBehind.toFixed(2)} dtk` : '—';
+      el('hud-gap').textContent = player.finished ? 'FINIS ✓'
+        : ahead ? `GAP +${gapAhead.toFixed(2)} dtk` : 'P1 — MEMIMPIN';
+      el('hud-gap-behind').textContent = player.finished ? '—'
+        : behind ? `BELAKANG −${gapBehind.toFixed(2)} dtk` : '—';
       // Delta lap vs best lap (hijau lebih cepat, merah lebih lambat).
       const lapElapsed = raceTime - player.lapStart;
       const delta = player.bestLap > 0 ? lapElapsed - player.bestLap : 0;
