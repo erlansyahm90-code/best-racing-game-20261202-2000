@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>SENJA GP — 8 pembalap, 12 tikungan, 3 lap, Brake Ghost</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #1a1210;
+    font-family: 'Segoe UI', Arial, sans-serif; color: #fff; }
+  #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  .panel { position: fixed; background: rgba(12, 10, 14, 0.72); border: 1px solid rgba(255,255,255,0.18);
+    border-radius: 10px; padding: 10px 14px; backdrop-filter: blur(2px); z-index: 5; }
+  .mono { font-family: 'Consolas', 'Courier New', monospace; }
+  /* Kiri atas: posisi + lap + waktu */
+  #hud-topleft { top: 12px; left: 12px; min-width: 210px; }
+  #hud-pos { font-size: 44px; font-weight: 900; line-height: 1; color: #ffb020; }
+  #hud-pos small { font-size: 20px; color: #fff; }
+  #hud-lap { font-size: 20px; font-weight: 800; color: #ff6a1a; margin-top: 2px; }
+  #hud-time, #hud-bestlap, #hud-lastlap { font-size: 13px; color: #ddd; }
+  .tinybtns { margin-top: 6px; }
+  .tinybtns button { background: rgba(255,255,255,0.12); color: #fff; border: 1px solid rgba(255,255,255,0.25);
+    border-radius: 6px; padding: 3px 8px; margin-right: 4px; cursor: pointer; font-size: 11px; }
+  .tinybtns button:hover { background: rgba(255,106,26,0.5); }
+  /* Kanan atas: mini-map */
+  #hud-map { top: 12px; right: 12px; text-align: center; }
+  #hud-map .cap { font-size: 11px; letter-spacing: 2px; color: #ffd9a0; margin-bottom: 4px; }
+  #minimap { display: block; }
+  /* Kiri bawah: kecepatan + ban + fuel */
+  #hud-bottomleft { left: 12px; bottom: 12px; min-width: 260px; }
+  #hud-speed { font-size: 52px; font-weight: 900; line-height: 0.95; }
+  #hud-speed small { font-size: 16px; color: #ffb020; }
+  .tyres { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; margin-top: 8px; }
+  .tyre-row { font-size: 11px; }
+  .tyre-bar-outer { height: 7px; background: rgba(255,255,255,0.15); border-radius: 4px; overflow: hidden; margin-top: 2px; }
+  .tyre-bar-outer div { height: 100%; }
+  .fuel-row { font-size: 11px; margin-top: 8px; }
+  #hud-damage, #hud-slip { font-size: 11px; color: #ccc; }
+  #hud-drift, #hud-nitro { font-size: 15px; font-weight: 900; color: #ffb020; min-height: 18px; }
+  /* Kanan bawah: gap + delta + tikungan */
+  #hud-bottomright { right: 12px; bottom: 12px; text-align: right; min-width: 250px; }
+  #hud-gap { font-size: 22px; font-weight: 800; color: #fff; }
+  #hud-gap-behind { font-size: 13px; color: #ccc; }
+  #hud-delta { font-size: 16px; font-weight: 800; }
+  #hud-corner { font-size: 12px; color: #ffd9a0; margin-top: 6px; }
+  /* Tengah atas: lampu start + pesan (di atas pita tengah 40-60%) */
+  #hud-center { position: fixed; top: 11%; left: 50%; transform: translateX(-50%); text-align: center;
+    background: none; border: none; padding: 0; z-index: 6; }
+  #hud-lights { display: none; gap: 14px; justify-content: center; margin-bottom: 8px; }
+  #hud-lights div { width: 34px; height: 34px; border-radius: 50%; background: #333;
+    border: 2px solid rgba(255,255,255,0.4); }
+  #hud-message { font-size: 34px; font-weight: 900; text-shadow: 0 2px 10px rgba(0,0,0,0.8);
+    opacity: 0; transition: opacity 0.2s; white-space: nowrap; }
+  /* Panel telemetri "MENGAPA" (tombol T) */
+  #telemetry { display: none; top: 12px; right: 248px; width: 400px; z-index: 8;
+    background: rgba(8, 12, 10, 0.88); border: 1px solid #37d67a; }
+  #telemetry h2 { margin: 0 0 8px 0; font-size: 15px; color: #37d67a; letter-spacing: 1px; }
+  #telemetry table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  #telemetry td { padding: 3px 2px; vertical-align: top; }
+  #telemetry td:first-child { color: #9be8b8; width: 118px; }
+  #telemetry td:last-child { font-family: 'Consolas', monospace; }
+  #tel-why { color: #ffb020 !important; }
+  /* Menu utama */
+  #menu { display: none; position: fixed; inset: 0; z-index: 10; text-align: center;
+    background: linear-gradient(180deg, rgba(20,8,4,0.55) 0%, rgba(20,8,4,0.15) 45%, rgba(20,8,4,0.65) 100%);
+    padding-top: 9vh; }
+  #menu h1 { font-size: 64px; margin: 0; color: #ffb020; text-shadow: 0 4px 24px rgba(0,0,0,0.7); letter-spacing: 2px; }
+  #menu h2 { font-size: 20px; margin: 6px 0 18px 0; color: #ffd9a0; font-weight: 600; }
+  #menu .spec { font-size: 15px; color: #fff; background: rgba(0,0,0,0.5); display: inline-block;
+    padding: 8px 18px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.25); }
+  #menu .controls { font-size: 14px; color: #eee; margin-top: 20px; line-height: 1.9; }
+  #btn-start { margin-top: 22px; font-size: 22px; font-weight: 800; padding: 14px 42px; cursor: pointer;
+    background: #ff6a1a; color: #fff; border: none; border-radius: 12px;
+    box-shadow: 0 6px 24px rgba(255,106,26,0.55); }
+  #btn-start:hover { background: #ff7d33; }
+  #menu .drivers { font-size: 12.5px; color: #ddd; margin-top: 24px; line-height: 1.8; }
+  /* Tabel hasil finis */
+  #results { display: none; position: fixed; top: 10%; left: 50%; transform: translateX(-50%);
+    z-index: 9; background: rgba(10, 8, 12, 0.88); border: 1px solid #ffb020; border-radius: 12px;
+    padding: 18px 24px; min-width: 560px; text-align: center; }
+  #results-title { font-size: 26px; font-weight: 900; color: #ffb020; margin-bottom: 10px; }
+  #results table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  #results th, #results td { padding: 5px 10px; text-align: left; }
+  #results th { color: #ffb020; border-bottom: 1px solid rgba(255,255,255,0.3); }
+  #results .hint { font-size: 12px; color: #ccc; margin-top: 12px; }
+  #status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+</style>
+</head>
+<body>
+<canvas id="game" aria-label="SENJA GP: balapan 3D 8 pembalap di Sirkuit Senja Teluk"></canvas>
+<p id="status" role="status" aria-live="polite"></p>
+
+<div id="hud-topleft" class="panel">
+  <div id="hud-pos" class="mono">8/8</div>
+  <div id="hud-lap" class="mono">LAP 1/3</div>
+  <div id="hud-time" class="mono">0:00.000</div>
+  <div id="hud-bestlap" class="mono">BEST --:--.---</div>
+  <div id="hud-lastlap" class="mono">LAST --:--.---</div>
+  <div class="tinybtns">
+    <button id="btn-telemetry" title="Telemetri (T)">TELEMETRI [T]</button>
+    <button id="btn-mute" title="Suara (M)">SUARA [M]</button>
+    <button id="btn-restart" title="Ulangi balapan (R)">ULANG [R]</button>
+  </div>
+</div>
+
+<div id="hud-map" class="panel">
+  <div class="cap">SIRKUIT SENJA TELUK</div>
+  <canvas id="minimap" width="220" height="150"></canvas>
+</div>
+
+<div id="hud-bottomleft" class="panel">
+  <div><span id="hud-speed" class="mono">0</span> <small>km/jam</small></div>
+  <div class="tyres mono">
+    <div class="tyre-row"><span id="tyre-FL-t">FL 100%</span><div class="tyre-bar-outer"><div id="tyre-FL" style="width:100%;background:#37d67a"></div></div></div>
+    <div class="tyre-row"><span id="tyre-FR-t">FR 100%</span><div class="tyre-bar-outer"><div id="tyre-FR" style="width:100%;background:#37d67a"></div></div></div>
+    <div class="tyre-row"><span id="tyre-RL-t">RL 100%</span><div class="tyre-bar-outer"><div id="tyre-RL" style="width:100%;background:#37d67a"></div></div></div>
+    <div class="tyre-row"><span id="tyre-RR-t">RR 100%</span><div class="tyre-bar-outer"><div id="tyre-RR" style="width:100%;background:#37d67a"></div></div></div>
+  </div>
+  <div class="fuel-row mono"><span id="fuel-t">FUEL 100%</span><div class="tyre-bar-outer"><div id="fuel-bar" style="width:100%;background:#37d67a"></div></div></div>
+  <div id="hud-damage" class="mono">DMG 0%</div>
+  <div id="hud-slip" class="mono">SLIPSTREAM: —</div>
+  <div id="hud-drift"></div>
+  <div id="hud-nitro"></div>
+</div>
+
+<div id="hud-bottomright" class="panel">
+  <div id="hud-gap" class="mono">GAP +0.00 dtk</div>
+  <div id="hud-gap-behind" class="mono">BELAKANG −0.00 dtk</div>
+  <div id="hud-delta" class="mono">Δ LAP —</div>
+  <div id="hud-corner">Tikungan pertama 0 m</div>
+</div>
+
+<div id="hud-center">
+  <div id="hud-lights"><div></div><div></div><div></div></div>
+  <div id="hud-message"></div>
+</div>
+
+<div id="telemetry" class="panel">
+  <h2>TELEMETRI INSINYUR — MENGAPA MOBILMU MELAMBAT?</h2>
+  <table>
+    <tr><td>Tikungan</td><td id="tel-corner">—</td></tr>
+    <tr><td>Rem ideal</td><td id="tel-brake-ideal">—</td></tr>
+    <tr><td>Rem aktual</td><td id="tel-brake-actual">—</td></tr>
+    <tr><td>Delta rem</td><td id="tel-brake-delta">—</td></tr>
+    <tr><td>Ban</td><td id="tel-tyre">—</td></tr>
+    <tr><td>Grip</td><td id="tel-grip">—</td></tr>
+    <tr><td>Gap depan</td><td id="tel-gap-ahead">—</td></tr>
+    <tr><td>Gap belakang</td><td id="tel-gap-behind">—</td></tr>
+    <tr><td>Slipstream</td><td id="tel-slip">—</td></tr>
+    <tr><td>Delta lap</td><td id="tel-lapdelta">—</td></tr>
+    <tr><td>Bahan bakar</td><td id="tel-fuel">—</td></tr>
+    <tr><td>Kecepatan</td><td id="tel-speed">—</td></tr>
+    <tr><td>Damage</td><td id="tel-damage">—</td></tr>
+    <tr><td>MENGAPA</td><td id="tel-why">—</td></tr>
+  </table>
+</div>
+
+<div id="menu">
+  <h1>SENJA GP</h1>
+  <h2>Sirkuit Senja Teluk — balapan pantai saat matahari terbenam</h2>
+  <div class="spec">8 pembalap &nbsp;•&nbsp; 12 tikungan bernama &nbsp;•&nbsp; 3 lap &nbsp;•&nbsp; Brake Ghost &nbsp;•&nbsp; drift, slipstream, ban &amp; bahan bakar</div>
+  <div class="controls">
+    ↑ / W gas &nbsp;•&nbsp; ↓ / S rem &nbsp;•&nbsp; ← → / A D belok &nbsp;•&nbsp; Spasi rem tangan / drift<br>
+    T telemetri insinyur &nbsp;•&nbsp; R ulangi balapan &nbsp;•&nbsp; M suara &nbsp;•&nbsp; P jeda<br>
+    Rem tepat di bola api merah (Brake Ghost) = PERFECT BRAKE + nitro 0,5 detik
+  </div>
+  <button id="btn-start">MULAI BALAPAN</button>
+  <div class="drivers">
+    Raka Senja “Komet Senja” &nbsp;•&nbsp; Dara Ombak “Lumba-Lumba” &nbsp;•&nbsp; Bimo Karang “Badak Besi” &nbsp;•&nbsp; Sinta Pelangi “Kunang-Kunang”<br>
+    Agus Dermaga “Kapal Layar” &nbsp;•&nbsp; Nadia Mercusuar “Cahaya Utara” &nbsp;•&nbsp; Tono Pasir “Gurun Cepat” &nbsp;•&nbsp; Laras Jembatan “Gajah Putih”
+  </div>
+</div>
+
+<div id="results">
+  <div id="results-title">FINIS — SENJA GP</div>
+  <table>
+    <thead><tr><th>Pos</th><th>Pembalap</th><th>Mobil</th><th>Waktu</th><th>Gap</th><th>Best Lap</th></tr></thead>
+    <tbody id="results-body"></tbody>
+  </table>
+  <div class="hint">Tekan R atau Spasi untuk balapan lagi.</div>
+</div>
+
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
