@@ -4,6 +4,10 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { HALF_WIDTH } from './track.js';
 
+// Pengaturan balapan yang diatur seri (series.js via main.js): putaran
+// "Ban Tipis" menaikkan keausan ban ×1,6 tanpa mengubah model fisika lain.
+export const RACE_SETTINGS = { wearScale: 1 };
+
 const DT_MAX = 1 / 30;
 const ENGINE_ACCEL = 11.0;   // m/s^2 pada throttle penuh
 const BRAKE_DECEL = 24.0;    // m/s^2
@@ -176,7 +180,7 @@ export function stepCar(car, dt, input, track, raceTime) {
   // Keausan ban: dasar + menikung keras + drift + off-track.
   const cornerLoad = Math.abs(input.steer) * (car.speed / 70);
   const wearBase = 0.016 + cornerLoad * 0.05 + (car.drifting ? 0.85 : 0) + (car.offTrack ? 0.5 : 0);
-  const wear = wearBase * dt;
+  const wear = wearBase * dt * RACE_SETTINGS.wearScale;
   // Roda luar tikungan aus lebih cepat.
   const leftBias = input.steer > 0 ? 1.35 : 0.75;
   car.tyre[0] = Math.max(0, car.tyre[0] - wear * leftBias);

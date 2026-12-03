@@ -2,7 +2,10 @@
 // Setiap scene memainkan aturan sungguhan maju dari grid dengan autopilot
 // deterministik (seed tetap), lalu membekukan frame untuk screenshot.
 // Bukan gambar editan: HUD, kamera, dan mobil semuanya dari kode game yang sama.
-const TOTAL_LAPS = 3;
+// Semua shot di-stage DI DALAM Seri Piala Senja (progresi nyata): start =
+// grid Putaran 1, telemetri = drift Putaran 1, cover = pendekatan finis
+// Putaran 2 (klasemen + poin putaran 1 sudah tercatat), finis = akhir
+// Putaran 5 dengan juara seri.
 const LAP_SECONDS_ESTIMATE = 95;
 
 // Momen foto cover: pemain 6–30 m SEBELUM garis finis di lap 2, kamera depan
@@ -186,8 +189,9 @@ export function stageShot(name, game) {
   const player = game.player;
 
   if (name === 'start') {
-    // Grid 8 mobil + lampu start merah menyala, kamera dolly di belakang pemain.
-    game.resetToGrid();
+    // Grid 8 mobil Putaran 1 seri + lampu start merah menyala, kamera dolly
+    // di belakang pemain.
+    game.startSeriesForShot();
     game.setCountdownFreeze();
     game.setCameraMode('dolly');
     // Tempatkan kamera persis di belakang grid agar semua mobil terlihat.
@@ -201,12 +205,19 @@ export function stageShot(name, game) {
   }
 
   if (name === 'finish') {
-    // Simulasikan balapan penuh sampai pemain finis, lalu tampilkan tabel hasil.
-    game.resetToGrid();
+    // Mainkan seri penuh: putaran 1–4 disimulasikan + dicatat diam-diam,
+    // lalu Putaran 5 (Final Terbenam, 4 lap) dimainkan sampai pemain finis —
+    // tabel hasil + klasemen akhir + juara seri tampil bersama.
+    game.startSeriesForShot();
+    for (let r = 0; r < 4; r += 1) {
+      game.simRaceToEnd();
+      game.recordRoundSilent();
+      game.beginRoundForShot(r + 1);
+    }
     game.setCameraMode('cover');
-    const limit = 3 * LAP_SECONDS_ESTIMATE + 40;
+    const limit = game.totalLaps() * LAP_SECONDS_ESTIMATE + 40;
     let elapsed = 0;
-    while (player.lap <= TOTAL_LAPS && elapsed < limit) {
+    while (player.lap <= game.totalLaps() && elapsed < limit) {
       game.runSim(1);
       elapsed += 1;
     }
@@ -215,17 +226,22 @@ export function stageShot(name, game) {
   }
 
   if (name === 'telemetry') {
-    // Shot telemetri = momen drift di tikungan (panel insinyur menganalisis
-    // drift yang SEDANG terlihat: jejak ban, debu, sudut selip).
-    game.resetToGrid();
+    // Shot telemetri = momen drift di tikungan Putaran 1 (panel insinyur
+    // menganalisis drift yang SEDANG terlihat: jejak ban, debu, sudut selip).
+    game.startSeriesForShot();
     stageDrift(game);
     game.setCameraMode('drift-front');
     game.openTelemetry();
     return;
   }
 
-  // cover: 6-30 m sebelum garis finis di lap 1/2, kamera garis finis.
-  game.resetToGrid();
+  // cover: Putaran 1 dimainkan + dicatat lebih dulu (poin & klasemen nyata),
+  // lalu momennya = 6–30 m sebelum garis finis di lap 1/2 PUTARAN 2, kamera
+  // garis finis dari sisi berlawanan tribun.
+  game.startSeriesForShot();
+  game.simRaceToEnd();
+  game.recordRoundSilent();
+  game.beginRoundForShot(1);
   game.setCameraMode('cover-front');
   stageCover(game);
   // stageCover memanggil resetToGrid (pass 2) yang me-reset cameraMode ke

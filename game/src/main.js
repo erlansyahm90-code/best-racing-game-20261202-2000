@@ -1,19 +1,32 @@
-// SENJA GP — loop utama + state balapan: menu, countdown 3-2-1-GO, balapan 3 lap,
-// finis + tabel hasil. Satu tugas per file; detail trek/mobil/fisika/AI ada di modulnya.
+// SENJA GP — loop utama + state balapan: menu, countdown 3-2-1-GO, balapan,
+// finis + tabel hasil + klasemen seri. Mode SERI (Seri Piala Senja, 5 putaran
+// bernama dari series.js) atau BALAPAN CEPAT (3 lap lepas). Satu tugas per
+// file; detail trek/mobil/fisika/AI/seri ada di modulnya.
 import * as THREE from '../vendor/three.module.min.js';
 import { createTrack, buildTrackScene, HALF_WIDTH } from './track.js';
 import { DRIVERS, buildCarMesh } from './cars.js';
-import { makeCarState, placeOnGrid, stepCar, resolveCollisions, updateSlipstream } from './physics.js';
+import { makeCarState, placeOnGrid, stepCar, resolveCollisions, updateSlipstream, RACE_SETTINGS } from './physics.js';
 import { aiInput, autopilotInput } from './ai.js';
 import { createBrakeGhost } from './brakeGhost.js';
 import { createHud } from './hud.js';
 import { createTelemetry } from './telemetry.js';
 import { createAudio } from './audio.js';
+import { createSeries, ROUNDS, TOTAL_ROUNDS } from './series.js';
 import { stageShot } from './shots.js';
 
-const TOTAL_LAPS = 3;
+const QUICK_LAPS = 3;
 const STEP = 1 / 60;
 const GRID_ORDER = [5, 1, 3, 2, 4, 6, 7, 0]; // Raka (pemain) start paling belakang
+
+// State progresi: seri berjalan atau balapan cepat lepas.
+let mode = 'series'; // 'series' | 'quick'
+let series = createSeries(DRIVERS.length);
+let roundIndex = 0; // putaran aktif (0-based) dalam mode seri
+let lapsThisRace = ROUNDS[0].laps;
+let currentGridOrder = GRID_ORDER;
+let simSilent = false; // true saat shots.js mensimulasikan balapan tanpa UI
+let lastPlayerPosIdx = 7; // untuk menghitung menyalip (prestasi)
+let posSampleT = 0;
 
 const params = new URLSearchParams(window.location.search);
 const shotName = params.get('shot');
@@ -185,10 +198,16 @@ window.addEventListener('keydown', (e) => {
     if (phase === 'race') { pausedFrom = 'race'; phase = 'paused'; }
     else phase = pausedFrom || 'race';
   }
-  if ((e.key === ' ' || e.key === 'Enter') && (phase === 'title' || phase === 'finished')) startCountdown();
+  if ((e.key === ' ' || e.key === 'Enter') && phase === 'title') startSeries();
+  else if ((e.key === ' ' || e.key === 'Enter') && phase === 'finished') {
+    if (mode === 'series' && series.roundsDone < TOTAL_ROUNDS) beginNextRound();
+    else if (mode === 'series') backToMenu();
+    else startQuickRace();
+  }
 });
 window.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
-document.getElementById('btn-start').addEventListener('click', () => { audio.resume(); startCountdown(); });
+document.getElementById('btn-start').addEventListener('click', () => { startSeries(); });
+document.getElementById('btn-quick').addEventListener('click', () => { startQuickRace(); });
 document.getElementById('btn-telemetry').addEventListener('click', () => telemetry.toggle());
 document.getElementById('btn-mute').addEventListener('click', () => audio.toggleMute());
 document.getElementById('btn-restart').addEventListener('click', () => resetRace());
@@ -198,9 +217,27 @@ window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
+// Senja makin dalam per putaran seri: langit, kabut, dan matahari digelapkan
+// bertahap dari warna dasar (putaran 1) ke matahari terbenam (putaran 5).
+const SKY_DAY = new THREE.Color(0xff9e66);
+const SKY_DUSK = new THREE.Color(0x8a4468);
+const FOG_DAY = new THREE.Color(0xff9a5c);
+const FOG_DUSK = new THREE.Color(0x6e3a58);
+const SUN_DAY = new THREE.Color(0xffb070);
+const SUN_DUSK = new THREE.Color(0xff7a40);
+function applyDusk(dusk, fogScale) {
+  scene.background = SKY_DAY.clone().lerp(SKY_DUSK, dusk);
+  scene.fog.color.copy(FOG_DAY).lerp(FOG_DUSK, dusk);
+  scene.fog.near = 220 * fogScale;
+  scene.fog.far = 950 * fogScale * (1 - 0.22 * dusk);
+  sun.intensity = 1.6 - 0.75 * dusk;
+  sun.color.copy(SUN_DAY).lerp(SUN_DUSK, dusk);
+  hemi.intensity = 1.0 - 0.25 * dusk;
+}
+
 function resetRace() {
   cars.forEach((car, i) => {
-    const slot = GRID_ORDER.indexOf(i);
+    const slot = currentGridOrder.indexOf(i);
     placeOnGrid(car, track, slot, cars.length);
     car.tyre = [100, 100, 100, 100];
     car.fuel = 100; car.damage = 0; car.nitro = 0;
@@ -214,6 +251,8 @@ function resetRace() {
   message = null;
   results = null;
   prevBrake = false;
+  lastPlayerPosIdx = positions().indexOf(player);
+  posSampleT = 0;
   clearSkids();
   ghost.reset();
   hud.hideResults();
@@ -223,10 +262,52 @@ function resetRace() {
   cameraMode = 'dolly';
 }
 
-function startCountdown() {
+// Terapkan konteks putaran seri: lap, keausan ban, senja, kabut, grid.
+function applyRound(idx) {
+  roundIndex = idx;
+  const def = ROUNDS[idx];
+  lapsThisRace = def.laps;
+  RACE_SETTINGS.wearScale = def.wear;
+  applyDusk(def.dusk, def.fog);
+  currentGridOrder = idx === 0 ? GRID_ORDER : series.reversedGridOrder();
+}
+
+function startSeries() {
   audio.resume();
   audio.startMusic();
+  mode = 'series';
+  series = createSeries(DRIVERS.length);
+  applyRound(0);
   resetRace();
+}
+
+function beginNextRound() {
+  applyRound(roundIndex + 1);
+  resetRace();
+}
+
+function startQuickRace() {
+  audio.resume();
+  audio.startMusic();
+  mode = 'quick';
+  lapsThisRace = QUICK_LAPS;
+  RACE_SETTINGS.wearScale = 1;
+  applyDusk(0.15, 1);
+  currentGridOrder = GRID_ORDER;
+  resetRace();
+}
+
+// Nama lama untuk jalur autoplay/video: mulai balapan cepat.
+function startCountdown() {
+  startQuickRace();
+}
+
+function backToMenu() {
+  phase = 'title';
+  cameraMode = 'orbit';
+  hud.hideResults();
+  hud.renderMenu(series);
+  document.getElementById('menu').style.display = 'block';
 }
 
 function positions() {
@@ -271,16 +352,50 @@ function whySlowing(car, brakeDelta) {
   };
 }
 
-function finishRace() {
-  phase = 'finished';
-  finishAt = raceTime;
+function computeResults() {
   const sorted = positions();
-  results = sorted.map((car) => ({
+  const out = sorted.map((car) => ({
     car,
     time: car.finished ? car.finishTime : raceTime + (player.totalProgress - car.totalProgress) / Math.max(20, car.speed),
   }));
-  results.sort((a, b) => a.time - b.time);
-  hud.showResults(results, player);
+  out.sort((a, b) => a.time - b.time);
+  return out;
+}
+
+// Konteks pemain untuk prestasi finis (series.js): damage, ban, best lap
+// lapangan, dan berapa sektor yang best-sector-nya dipegang pemain.
+function playerRaceCtx() {
+  const avgTyre = (player.tyre[0] + player.tyre[1] + player.tyre[2] + player.tyre[3]) / 4;
+  let fieldBestLap = Infinity;
+  for (const c of cars) if (c.bestLap > 0 && c.bestLap < fieldBestLap) fieldBestLap = c.bestLap;
+  let sectorsOwned = 0;
+  for (let i = 0; i < 3; i += 1) {
+    if (player.bestSector[i] <= 0) continue;
+    let fb = Infinity;
+    for (const c of cars) if (c.bestSector[i] > 0 && c.bestSector[i] < fb) fb = c.bestSector[i];
+    if (player.bestSector[i] <= fb) sectorsOwned += 1;
+  }
+  return { damage: player.damage, avgTyre, playerBestLap: player.bestLap, fieldBestLap, sectorsOwned };
+}
+
+function finishRace() {
+  phase = 'finished';
+  finishAt = raceTime;
+  results = computeResults();
+  let extra = null;
+  if (mode === 'series' && !simSilent) {
+    const rec = series.recordRace(results, player.index, playerRaceCtx());
+    extra = {
+      series: {
+        roundNumber: series.roundsDone,
+        standings: series.standingsOrder(),
+        points: series.points, wins: series.wins,
+        newFeats: rec.newFeats, featsDone: series.featsDone(),
+        isFinal: rec.isFinal, champion: rec.champion,
+      },
+    };
+  }
+  hud.showResults(results, player, extra);
   confetti.visible = true;
   const p0 = track.pointAt(player.s);
   confetti.position.set(p0.pos.x, 0, p0.pos.z);
@@ -299,6 +414,7 @@ function stepRace(dt) {
     const chk = ghost.checkPerfectStart(player, track.length);
     if (chk.perfect) {
       player.nitro = 0.5;
+      series.notePerfectBrake(chk.corner.index);
       setMessage(`PERFECT BRAKE! +NITRO — ${chk.corner.name}`, '#ffb020', 2);
       audio.perfectBeep();
     }
@@ -309,10 +425,20 @@ function stepRace(dt) {
   for (const car of cars) {
     const inp = car === player ? input : aiInput(car, track, leader, dt, player);
     stepCar(car, dt, inp, track, raceTime);
-    if (!car.finished && car.lap > TOTAL_LAPS) {
+    if (!car.finished && car.lap > lapsThisRace) {
       car.finished = true;
       car.finishTime = raceTime;
     }
+  }
+  // Prestasi berjalan: drift/slide pemain + menyalip (disampel 2×/detik
+  // supaya pergantian posisi sesaat karena tabrakan tidak terhitung).
+  if (player.drifting || player.sliding) series.noteDrift(dt);
+  posSampleT += dt;
+  if (posSampleT >= 0.5) {
+    posSampleT = 0;
+    const idx = positions().indexOf(player);
+    if (idx < lastPlayerPosIdx) series.noteOvertakes(lastPlayerPosIdx - idx);
+    lastPlayerPosIdx = idx;
   }
   resolveCollisions(cars);
   updateSlipstream(cars);
@@ -333,7 +459,7 @@ function stepRace(dt) {
   audio.setEngine(player.speed * 3.6, input.throttle, phase === 'race');
   if (player.drifting && Math.random() < 0.3) audio.brakeScreech();
 
-  if (player.lap > TOTAL_LAPS && phase === 'race') finishRace();
+  if (player.lap > lapsThisRace && phase === 'race' && !simSilent) finishRace();
 }
 
 function syncMeshes() {
@@ -364,21 +490,23 @@ function updateCamera(dt) {
     return;
   }
   if (cameraMode === 'cover-front') {
-    // Kamera garis finis: TETAP 20 m melewati garis finis, 4,5 m ke sisi
-    // (supaya garis tengah kuning tidak jadi "dinding"), 4,5 m tinggi supaya
-    // terlihat melewati atap rombongan ke orb di baliknya. Menatap pemain.
-    // FOV 58 (sedikit zoom) supaya rombongan 25–30 m di depan kamera tetap
-    // besar dan padat, bukan titik-titik di kejauhan.
-    const camPoint = track.pointAt(20);
+    // Kamera garis finis: TETAP 40 m melewati garis finis, 7 m ke sisi
+    // berlawanan tribun, 7,5 m tinggi. Tribun finis (40 m di sisi nor
+    // positif, ujungnya di s=+20) menutupi separuh frame pada posisi lama
+    // (s=+20..26, rendah) karena kamera sejajar ujung tribun; dari s=+40
+    // garis pandang ke rombongan (s≈−12) melewati SAMPING ujung tribun —
+    // tribun jadi latar di seberang, garis finis kotak-kotak terbaca penuh
+    // selebar jalan, dan FOV 52 membuat rombongan 45–70 m tetap besar.
+    const camPoint = track.pointAt(30);
     camera.position.set(
-      camPoint.pos.x + camPoint.nor.x * 4.5, 4.5,
-      camPoint.pos.z + camPoint.nor.z * 4.5,
+      camPoint.pos.x - camPoint.nor.x * 6.0, 6.5,
+      camPoint.pos.z - camPoint.nor.z * 6.0,
     );
     camera.lookAt(
       player.pos.x + Math.sin(player.heading) * 5, 1.2,
       player.pos.z + Math.cos(player.heading) * 5,
     );
-    camera.fov += (58 - camera.fov) * Math.min(1, dt * 2);
+    camera.fov += (50 - camera.fov) * Math.min(1, dt * 2);
     camera.updateProjectionMatrix();
     return;
   }
@@ -491,6 +619,13 @@ function renderFrame() {
     cars, player, raceTime,
     countdown, message: message && raceTime < messageUntil ? message : null,
     positions: pos, nextCorner,
+    totalLaps: lapsThisRace,
+    seriesView: mode === 'series'
+      ? {
+        roundLabel: `PUTARAN ${roundIndex + 1}/${TOTAL_ROUNDS} — ${ROUNDS[roundIndex].name.toUpperCase()}`,
+        pointsLabel: `POIN SERI ${series.points[player.index]} • PRESTASI ${series.featsDone()}/12`,
+      }
+      : { roundLabel: 'BALAPAN CEPAT — 3 LAP', pointsLabel: `PRESTASI ${series.featsDone()}/12` },
   });
   const idealBrake = nextCorner.corner ? 34 : null;
   const actualBrake = (() => {
@@ -576,6 +711,35 @@ const game = {
   openTelemetry() { telemetry.toggle(true); },
   renderOnce() { updateCamera(0.5); renderFrame(); },
   finishNow() { if (phase === 'race') finishRace(); },
+  // --- API seri untuk shots.js (staging dalam konteks Seri Piala Senja) ---
+  get series() { return series; },
+  get mode() { return mode; },
+  get roundIndex() { return roundIndex; },
+  totalLaps() { return lapsThisRace; },
+  startSeriesForShot() {
+    mode = 'series';
+    series = createSeries(DRIVERS.length);
+    applyRound(0);
+    resetRace();
+    phase = 'race'; raceTime = 0; countdownT = 0;
+  },
+  beginRoundForShot(idx) {
+    applyRound(idx);
+    resetRace();
+    phase = 'race'; raceTime = 0; countdownT = 0;
+  },
+  // Simulasikan balapan aktif sampai pemain finis, TANPA UI (untuk memainkan
+  // putaran-putaran awal seri saat staging shot putaran berikutnya/final).
+  simRaceToEnd() {
+    simSilent = true;
+    const limit = lapsThisRace * 140 + 60;
+    let t = 0;
+    while (player.lap <= lapsThisRace && t < limit) { stepRace(STEP); t += STEP; }
+    simSilent = false;
+  },
+  recordRoundSilent() {
+    return series.recordRace(computeResults(), player.index, playerRaceCtx());
+  },
 };
 
 // ---------- Loop utama ----------
@@ -625,6 +789,7 @@ cars.forEach((car, i) => {
   const slot = GRID_ORDER.indexOf(i);
   placeOnGrid(car, track, slot, cars.length);
 });
+hud.renderMenu(series);
 document.getElementById('menu').style.display = 'block';
 
 if (shotName) {

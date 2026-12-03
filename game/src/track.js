@@ -438,12 +438,16 @@ export function buildTrackScene(scene, track) {
   // Tribun penonton di dekat garis finis + lampu sorot. Barisan kursi diberi
   // kerumunan warna-warni + atap oranye + dinding belakang terang supaya
   // terbaca sebagai tribun hidup, bukan dinding gelap polos di cover.
+  // PERBAIKAN R4: sumbu panjang kotak harus di arah tan (sejajar trek) —
+  // rotasi standAngle memetakan sumbu X lokal ke arah nor, jadi geometri
+  // lama (40 di X) membuat tribun tampil sebagai dinding tegak lurus
+  // selebar 40 m yang menutupi separuh frame cover; kini panjang 40 di Z.
   {
     const p0 = track.pointAt(0);
     const standMat = new THREE.MeshLambertMaterial({ color: 0x5a6c8f });
     const standAngle = Math.atan2(p0.tan.x, p0.tan.z);
     for (let r = 0; r < 3; r += 1) {
-      const row = new THREE.Mesh(new THREE.BoxGeometry(40, 1.2, 2.2), standMat);
+      const row = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.2, 40), standMat);
       row.position.set(
         p0.pos.x + p0.nor.x * (HALF_WIDTH + 16 + r * 2.4), 0.6 + r * 1.2,
         p0.pos.z + p0.nor.z * (HALF_WIDTH + 16 + r * 2.4),
@@ -453,7 +457,7 @@ export function buildTrackScene(scene, track) {
     }
     // Dinding belakang + atap oranye (senada gantry finis).
     const backWall = new THREE.Mesh(
-      new THREE.BoxGeometry(40, 4.6, 0.5),
+      new THREE.BoxGeometry(0.5, 4.6, 40),
       new THREE.MeshLambertMaterial({ color: 0xd8cfc0 }),
     );
     backWall.position.set(
@@ -463,7 +467,7 @@ export function buildTrackScene(scene, track) {
     backWall.rotation.y = standAngle;
     group.add(backWall);
     const roof = new THREE.Mesh(
-      new THREE.BoxGeometry(42, 0.5, 9),
+      new THREE.BoxGeometry(9, 0.5, 42),
       new THREE.MeshLambertMaterial({ color: 0xff6a1a }),
     );
     roof.position.set(

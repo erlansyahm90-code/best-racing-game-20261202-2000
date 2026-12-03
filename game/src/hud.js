@@ -1,9 +1,9 @@
-// HUD padat di safe zone: posisi + lap di kiri atas, kecepatan besar + ban + bahan
-// bakar di kiri bawah, gap + delta di kanan bawah, mini-map di kanan atas.
+// HUD padat di safe zone: posisi + lap + putaran seri + poin di kiri atas,
+// kecepatan besar + ban + bahan bakar di kiri bawah, gap + delta di kanan
+// bawah, mini-map di kanan atas.
 // Pita horizontal tengah layar (40-60% tinggi) selalu kosong supaya jalan terlihat.
 import { DRIVERS } from './cars.js';
-
-const TOTAL_LAPS = 3;
+import { FEATS, ROUNDS, TOTAL_ROUNDS } from './series.js';
 
 function fmtTime(t) {
   if (!t || t <= 0 || !Number.isFinite(t)) return '--:--.---';
@@ -91,7 +91,11 @@ export function createHud(track) {
     if (now - lastTextUpdate > 100) {
       lastTextUpdate = now;
       el('hud-pos').textContent = `${pos}/8`;
-      el('hud-lap').textContent = `LAP ${Math.min(player.lap, TOTAL_LAPS)}/${TOTAL_LAPS}`;
+      el('hud-lap').textContent = `LAP ${Math.min(player.lap, state.totalLaps)}/${state.totalLaps}`;
+      if (state.seriesView) {
+        el('hud-round').textContent = state.seriesView.roundLabel;
+        el('hud-points').textContent = state.seriesView.pointsLabel;
+      }
       el('hud-speed').textContent = String(Math.round(player.speed * 3.6));
       el('hud-time').textContent = `TOTAL ${fmtTime(raceTime)}`;
       el('hud-laptime').textContent = `LAP ${fmtTime(raceTime - player.lapStart)}`;
@@ -186,7 +190,7 @@ export function createHud(track) {
     drawMinimap(cars, player.index);
   }
 
-  function showResults(results, player) {
+  function showResults(results, player, extra = null) {
     const table = el('results-body');
     table.innerHTML = '';
     results.forEach((r, i) => {
@@ -198,11 +202,76 @@ export function createHud(track) {
       table.appendChild(tr);
     });
     el('results').style.display = 'block';
-    el('results-title').textContent = player.index === results[0].car.index
-      ? 'MENANG! — SENJA GP' : `FINIS P${results.findIndex((r) => r.car.index === player.index) + 1} — SENJA GP`;
+    const playerPos = results.findIndex((r) => r.car.index === player.index) + 1;
+    let title = player.index === results[0].car.index
+      ? 'MENANG! — SENJA GP' : `FINIS P${playerPos} — SENJA GP`;
+    // Blok seri: judul putaran, klasemen berjalan, prestasi baru, juara seri.
+    const seriesBox = el('results-series');
+    const champEl = el('results-champion');
+    const featsEl = el('results-feats');
+    champEl.textContent = '';
+    featsEl.innerHTML = '';
+    if (extra && extra.series) {
+      const s = extra.series;
+      title = `${player.index === results[0].car.index ? 'MENANG' : `FINIS P${playerPos}`} — PUTARAN ${s.roundNumber}/${TOTAL_ROUNDS}: ${ROUNDS[s.roundNumber - 1].name.toUpperCase()}`;
+      el('results-series-title').textContent =
+        `KLASEMEN SERI PIALA SENJA — SESUDAH PUTARAN ${s.roundNumber}/${TOTAL_ROUNDS}`;
+      const body = el('results-series-body');
+      body.innerHTML = '';
+      s.standings.forEach((driverIdx, i) => {
+        const tr = document.createElement('tr');
+        if (driverIdx === player.index) tr.style.background = 'rgba(255,106,26,0.25)';
+        tr.innerHTML = `<td>${i + 1}</td><td>${DRIVERS[driverIdx].name}</td>`
+          + `<td>${s.wins[driverIdx]}</td><td>${s.points[driverIdx]}</td>`;
+        body.appendChild(tr);
+      });
+      seriesBox.style.display = 'block';
+      if (s.isFinal && s.champion >= 0) {
+        champEl.textContent = s.champion === player.index
+          ? '🏆 JUARA SERI PIALA SENJA — RAKA SENJA!'
+          : `🏆 JUARA SERI PIALA SENJA: ${DRIVERS[s.champion].name}`;
+      }
+      const newNames = s.newFeats.map((f) => `★ ${f.name}`).join(' &nbsp;•&nbsp; ');
+      featsEl.innerHTML = (newNames ? `PRESTASI BARU: ${newNames}<br>` : '')
+        + `BUKU PRESTASI: ${s.featsDone}/${FEATS.length} terbuka`;
+      el('results-hint').textContent = s.isFinal
+        ? 'Seri selesai — tekan Spasi untuk kembali ke menu.'
+        : `Tekan Spasi untuk Putaran ${s.roundNumber + 1}: ${ROUNDS[s.roundNumber].name}.`;
+    } else {
+      seriesBox.style.display = 'none';
+      el('results-hint').textContent = 'Tekan R atau Spasi untuk balapan lagi.';
+    }
+    el('results-title').textContent = title;
   }
 
   function hideResults() { el('results').style.display = 'none'; }
 
-  return { update, showResults, hideResults, fmtTime };
+  // Menu utama: klasemen seri + buku prestasi (checklist bernama bergaya
+  // pemenang: tiap prestasi tampil dengan progres n/target).
+  function renderMenu(series) {
+    const standEl = el('menu-standings');
+    const featsEl = el('menu-feats');
+    if (!standEl || !featsEl) return;
+    if (!series || series.roundsDone === 0) {
+      standEl.innerHTML = '<b>KLASEMEN SERI PIALA SENJA</b><br>'
+        + ROUNDS.map((r, i) => `Putaran ${i + 1}: ${r.name} — ${r.laps} lap (${r.note})`).join('<br>');
+    } else {
+      const order = series.standingsOrder();
+      standEl.innerHTML = `<b>KLASEMEN SERI — ${series.roundsDone}/${TOTAL_ROUNDS} PUTARAN</b><br>`
+        + order.map((idx, i) => `${i + 1}. ${DRIVERS[idx].name} — ${series.points[idx]} poin`
+          + (series.wins[idx] ? ` (${series.wins[idx]}× menang)` : '')).join('<br>');
+    }
+    const done = series ? series.featsDone() : 0;
+    featsEl.innerHTML = `<b>BUKU PRESTASI — ${done}/${FEATS.length}</b><br>`
+      + FEATS.map((f) => {
+        const p = series ? Math.min(f.target, series.progress[f.id] || 0) : 0;
+        const isDone = p >= f.target;
+        const cls = isDone ? 'done' : 'todo';
+        const mark = isDone ? '✓' : '○';
+        const prog = f.target > 1 ? ` (${p}/${f.target}${f.unit})` : '';
+        return `<span class="${cls}">${mark} ${f.name}${prog}</span>`;
+      }).join('<br>');
+  }
+
+  return { update, showResults, hideResults, fmtTime, renderMenu };
 }

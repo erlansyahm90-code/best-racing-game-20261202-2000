@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
-<title>SENJA GP — 8 pembalap, 12 tikungan, 3 lap, Brake Ghost</title>
+<title>SENJA GP — Seri Piala Senja: 5 putaran bernama, 8 pembalap & 8 mobil bernama, 12 tikungan bernama, Brake Ghost, panel MENGAPA, 12 prestasi</title>
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #1a1210;
     font-family: 'Segoe UI', Arial, sans-serif; color: #fff; }
@@ -19,6 +19,8 @@
   #hud-lap { font-size: 20px; font-weight: 800; color: #ff6a1a; margin-top: 2px; }
   #hud-target { font-size: 12.5px; font-weight: 800; letter-spacing: 1px; color: #ffd23f;
     margin-top: 3px; }
+  #hud-round { font-size: 13px; font-weight: 800; color: #7fe7ff; margin-top: 3px; }
+  #hud-points { font-size: 12px; color: #ddd; }
   #hud-time, #hud-bestlap, #hud-lastlap { font-size: 13px; color: #ddd; }
   .tinybtns { margin-top: 6px; }
   .tinybtns button { background: rgba(255,255,255,0.12); color: #fff; border: 1px solid rgba(255,255,255,0.25);
@@ -54,7 +56,7 @@
   #hud-message { font-size: 34px; font-weight: 900; text-shadow: 0 2px 10px rgba(0,0,0,0.8);
     opacity: 0; transition: opacity 0.2s; white-space: nowrap; }
   /* Label mengambang di atas objek 3D (nama pembalap + Brake Ghost) */
-  #driver-label, #ghost-label { position: fixed; z-index: 6; pointer-events: none;
+  #driver-label, #ghost-label { position: fixed; z-index: 9; pointer-events: none;
     transform: translate(-50%, -100%); white-space: nowrap; font-weight: 900;
     text-shadow: 0 1px 3px rgba(0,0,0,0.9), 0 0 8px rgba(0,0,0,0.7); display: none; }
   #driver-label { font-size: 14px; color: #ffb020; }
@@ -71,7 +73,7 @@
   /* Menu utama */
   #menu { display: none; position: fixed; inset: 0; z-index: 10; text-align: center;
     background: linear-gradient(180deg, rgba(20,8,4,0.55) 0%, rgba(20,8,4,0.15) 45%, rgba(20,8,4,0.65) 100%);
-    padding-top: 9vh; }
+    padding-top: 5vh; overflow-y: auto; }
   #menu h1 { font-size: 64px; margin: 0; color: #ffb020; text-shadow: 0 4px 24px rgba(0,0,0,0.7); letter-spacing: 2px; }
   #menu h2 { font-size: 20px; margin: 6px 0 18px 0; color: #ffd9a0; font-weight: 600; }
   #menu .spec { font-size: 15px; color: #fff; background: rgba(0,0,0,0.5); display: inline-block;
@@ -81,21 +83,36 @@
     background: #ff6a1a; color: #fff; border: none; border-radius: 12px;
     box-shadow: 0 6px 24px rgba(255,106,26,0.55); }
   #btn-start:hover { background: #ff7d33; }
+  #btn-quick { margin-top: 22px; margin-left: 10px; font-size: 15px; font-weight: 700; padding: 14px 22px;
+    cursor: pointer; background: rgba(255,255,255,0.14); color: #fff; border: 1px solid rgba(255,255,255,0.4);
+    border-radius: 12px; }
+  #btn-quick:hover { background: rgba(255,106,26,0.4); }
   #menu .drivers { font-size: 12.5px; color: #ddd; margin-top: 24px; line-height: 1.8; }
+  #menu .seriesbox { display: inline-block; text-align: left; margin-top: 18px; margin-right: 8px;
+    background: rgba(0,0,0,0.55); border: 1px solid rgba(255,255,255,0.25); border-radius: 8px;
+    padding: 10px 16px; font-size: 12.5px; color: #eee; line-height: 1.75; vertical-align: top;
+    max-width: 430px; }
+  #menu .seriesbox b { color: #ffd23f; letter-spacing: 1px; }
+  #menu .seriesbox .done { color: #37d67a; }
+  #menu .seriesbox .todo { color: #999; }
   /* Tabel hasil finis */
-  #results { display: none; position: fixed; top: 10%; left: 50%; transform: translateX(-50%);
+  #results { display: none; position: fixed; top: 6%; left: 50%; transform: translateX(-50%);
     z-index: 9; background: rgba(10, 8, 12, 0.88); border: 1px solid #ffb020; border-radius: 12px;
-    padding: 18px 24px; min-width: 560px; text-align: center; }
+    padding: 18px 24px; min-width: 560px; text-align: center; max-height: 88vh; overflow-y: auto; }
   #results-title { font-size: 26px; font-weight: 900; color: #ffb020; margin-bottom: 10px; }
   #results table { width: 100%; border-collapse: collapse; font-size: 14px; }
   #results th, #results td { padding: 5px 10px; text-align: left; }
   #results th { color: #ffb020; border-bottom: 1px solid rgba(255,255,255,0.3); }
   #results .hint { font-size: 12px; color: #ccc; margin-top: 12px; }
+  #results-series { margin-top: 14px; border-top: 1px solid rgba(255,255,255,0.25); padding-top: 10px; }
+  #results-series h3 { margin: 0 0 6px 0; font-size: 15px; color: #7fe7ff; letter-spacing: 1px; }
+  #results-feats { margin-top: 10px; font-size: 13px; color: #ffd23f; line-height: 1.7; }
+  #results-champion { margin-top: 10px; font-size: 19px; font-weight: 900; color: #ffd23f; }
   #status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 </style>
 </head>
 <body>
-<canvas id="game" aria-label="SENJA GP: balapan 3D 8 pembalap di Sirkuit Senja Teluk"></canvas>
+<canvas id="game" aria-label="SENJA GP: Seri Piala Senja, balapan 3D 5 putaran, 8 pembalap di Sirkuit Senja Teluk"></canvas>
 <p id="status" role="status" aria-live="polite"></p>
 <div id="stage-debug" style="display:none"></div>
 
@@ -103,6 +120,8 @@
   <div id="hud-pos" class="mono">8/8</div>
   <div id="hud-lap" class="mono">LAP 1/3</div>
   <div id="hud-target">TARGET: FINIS P1 — MENANGKAN SENJA GP</div>
+  <div id="hud-round" class="mono">SERI PIALA SENJA — PUTARAN 1/5</div>
+  <div id="hud-points" class="mono">POIN SERI 0 • PRESTASI 0/12</div>
   <div id="hud-time" class="mono">TOTAL 0:00.000</div>
   <div id="hud-laptime" class="mono">LAP 0:00.000</div>
   <div id="hud-bestlap" class="mono">BEST --:--.---</div>
@@ -171,18 +190,21 @@
 
 <div id="menu">
   <h1>SENJA GP</h1>
-  <h2>Sirkuit Senja Teluk — balapan pantai saat matahari terbenam</h2>
-  <div class="spec">8 pembalap &nbsp;•&nbsp; 12 tikungan bernama &nbsp;•&nbsp; 3 lap &nbsp;•&nbsp; Brake Ghost &nbsp;•&nbsp; drift, slipstream, ban &amp; bahan bakar</div>
+  <h2>Seri Piala Senja — 5 putaran di Sirkuit Senja Teluk, pantai saat matahari terbenam</h2>
+  <div class="spec">5 putaran bernama &nbsp;•&nbsp; 8 pembalap &amp; 8 mobil bernama &nbsp;•&nbsp; 12 tikungan bernama &nbsp;•&nbsp; 3 sektor per lap &nbsp;•&nbsp; poin 10-8-6-5-4-3-2-1 &nbsp;•&nbsp; Brake Ghost &nbsp;•&nbsp; panel MENGAPA &nbsp;•&nbsp; 12 prestasi</div>
   <div class="controls">
     ↑ / W gas &nbsp;•&nbsp; ↓ / S rem &nbsp;•&nbsp; ← → / A D belok &nbsp;•&nbsp; Spasi rem tangan / drift<br>
     T telemetri insinyur &nbsp;•&nbsp; R ulangi balapan &nbsp;•&nbsp; M suara &nbsp;•&nbsp; P jeda<br>
-    Rem tepat di bola api merah (Brake Ghost) = PERFECT BRAKE + nitro 0,5 detik
+    Rem tepat di bola cyan (Brake Ghost) = PERFECT BRAKE + nitro 0,5 detik &nbsp;•&nbsp; Grid tiap putaran = klasemen seri DIBALIK — pemimpin start paling belakang
   </div>
-  <button id="btn-start">MULAI BALAPAN</button>
+  <button id="btn-start">MULAI SERI — 5 PUTARAN</button><button id="btn-quick">BALAPAN CEPAT — 3 LAP</button>
   <div class="drivers">
     Raka Senja “Komet Senja” &nbsp;•&nbsp; Dara Ombak “Lumba-Lumba” &nbsp;•&nbsp; Bimo Karang “Badak Besi” &nbsp;•&nbsp; Sinta Pelangi “Kunang-Kunang”<br>
     Agus Dermaga “Kapal Layar” &nbsp;•&nbsp; Nadia Mercusuar “Cahaya Utara” &nbsp;•&nbsp; Tono Pasir “Gurun Cepat” &nbsp;•&nbsp; Laras Jembatan “Gajah Putih”
   </div>
+  <br>
+  <div class="seriesbox" id="menu-standings"><b>KLASEMEN SERI PIALA SENJA</b><br>Belum ada putaran selesai — finis Putaran 1 untuk membuka klasemen.</div>
+  <div class="seriesbox" id="menu-feats"><b>BUKU PRESTASI — 0/12</b><br>12 prestasi bernama dilacak dari balapanmu.</div>
 </div>
 
 <div id="results">
@@ -191,7 +213,16 @@
     <thead><tr><th>Pos</th><th>Pembalap</th><th>Mobil</th><th>Waktu</th><th>Gap</th><th>Best Lap</th></tr></thead>
     <tbody id="results-body"></tbody>
   </table>
-  <div class="hint">Tekan R atau Spasi untuk balapan lagi.</div>
+  <div id="results-champion"></div>
+  <div id="results-series" style="display:none">
+    <h3 id="results-series-title">KLASEMEN SERI PIALA SENJA</h3>
+    <table>
+      <thead><tr><th>#</th><th>Pembalap</th><th>Menang</th><th>Poin</th></tr></thead>
+      <tbody id="results-series-body"></tbody>
+    </table>
+  </div>
+  <div id="results-feats"></div>
+  <div class="hint" id="results-hint">Tekan R atau Spasi untuk balapan lagi.</div>
 </div>
 
 <script type="module" src="./src/main.js"></script>
