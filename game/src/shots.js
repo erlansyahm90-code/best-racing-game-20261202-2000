@@ -87,6 +87,100 @@ function stageCover(game) {
   }
 }
 
+// Momen foto drift (shot telemetri): pemain sedang drift/slide di tikungan
+// dengan jejak ban membentang di belakangnya. Dua pass deterministik seperti
+// stageCover: pass 1 memindai momen drift terbaik (drift rem tangan diutamakan,
+// lalu kecepatan, lalu lawan terdekat), pass 2 mengulang sim sampai momen itu.
+// Kamera 'drift-front' (di main.js) menatap balik ke mobil, jadi jejak ban +
+// debu + sudut selip terbaca dalam satu frame diam.
+function stageDrift(game) {
+  const player = game.player;
+  const latSpeedOf = (car) => {
+    const fx = Math.sin(car.heading); const fz = Math.cos(car.heading);
+    return Math.abs(car.vel.x * fz - car.vel.z * fx);
+  };
+  // Jarak melingkar pemain ke orb ghost terdekat: momen beku TIDAK boleh
+  // menempel orb (bola + halo menutupi mobil di kamera depan).
+  const L = game.track.length;
+  const orbDist = () => {
+    let d = Infinity;
+    for (const b of game.ghost.bestBrake.values()) {
+      const dd = Math.abs(player.s - b.s);
+      d = Math.min(d, dd, L - dd);
+    }
+    return d;
+  };
+  let best = null;
+  let bestAny = null; // cadangan tanpa syarat delta-live
+  let iter = 0;
+  let slideRun = 0; // detik slide berkelanjutan — beku harus di TENGAH tikungan
+  for (let t = 0; t < 300; t += 0.1) {
+    game.runSim(0.1);
+    iter += 1;
+    if (player.lap > 2) break;
+    if (player.totalProgress < 800) { slideRun = 0; continue; }
+    if (!(player.drifting || player.sliding) || player.speed < 22 || player.offTrack) {
+      slideRun = 0; continue;
+    }
+    slideRun += 0.1;
+    if (slideRun < 0.6 || orbDist() < 18) continue;
+    const near = game.cars.filter((c) => c !== player
+      && Math.abs(c.totalProgress - player.totalProgress) < 45).length;
+    // Syarat delta "live": HUD benar-benar menampilkan angka BUKAN NOL di
+    // momen ini (akumulasi Δ LAP valid, atau Δ SEKTOR dari sektor terakhir;
+    // pemain yang memegang sektor terbaik lapangan sendiri tampil ±0,00 —
+    // sah tapi terbaca kosong, jadi tidak lolos syarat ini).
+    let dispDelta = null;
+    if (player.lapDeltaValid) dispDelta = player.lapSectorDelta;
+    else if (player.lastSectorDur > 0 && player.lastSectorIdx >= 0) {
+      let fb = Infinity;
+      for (const c of game.cars) {
+        const b = c.bestSector[player.lastSectorIdx];
+        if (b > 0 && b < fb) fb = b;
+      }
+      if (Number.isFinite(fb)) dispDelta = player.lastSectorDur - fb;
+    }
+    const deltaLive = dispDelta !== null && Math.abs(dispDelta) > 0.02;
+    // Bonus bila titik rem tikungan berikutnya sudah terekam — panel
+    // telemetri tampil penuh (Rem aktual + Delta rem bukan strip).
+    const nc = game.ghost.nextCorner(player);
+    const brakeLive = nc.corner && game.ghost.bestBrake.has(nc.corner.index);
+    // Bonus kelengkungan: momen harus di TENGAH tikungan (mobil menyamping +
+    // busur jejak ban membentang), bukan slide singkat di jalan lurus.
+    const curvBonus = Math.min(1.5, Math.abs(game.track.pointAt(player.s).curv) * 150);
+    const score = (player.drifting ? 2 : 0) + Math.min(2, latSpeedOf(player) / 3)
+      + near * 0.4 + Math.min(1, player.speed / 60) + (deltaLive ? 1.5 : 0)
+      + (brakeLive ? 1 : 0) + curvBonus + Math.min(1, slideRun / 2);
+    if (!bestAny || score > bestAny.score) bestAny = { n: iter, score, t };
+    // Kandidat utama WAJIB delta-live: frame tidak boleh membawa ±0,00.
+    if (deltaLive) {
+      if (!best || score > best.score) best = { n: iter, score, t };
+      if (best.score >= 6.5) break; // momen kuat — berhenti memindai
+    }
+  }
+  if (!best) best = bestAny;
+  game.resetToGrid();
+  let frozenAt = null;
+  if (best) {
+    for (let i = 0; i < best.n; i += 1) game.runSim(0.1);
+    frozenAt = best.t;
+  }
+  game.clearMessage(); // toast transien (PERFECT BRAKE) tidak ikut dibekukan
+  // Tuakan debu 0,7 dtk: partikel tua di dekat posisi kamera mati, yang tersisa
+  // hanya debu segar di belakang mobil — terbaca sebagai awan drift, bukan
+  // balok raksasa yang menutupi frame.
+  game.ageDust(0.7);
+  const dbg = document.getElementById('stage-debug');
+  if (dbg) {
+    dbg.textContent = JSON.stringify({
+      shot: 'drift', frozenAt, best,
+      lap: player.lap, s: +player.s.toFixed(1), speedKmh: Math.round(player.speed * 3.6),
+      drifting: player.drifting, sliding: player.sliding,
+      latSpeed: +latSpeedOf(player).toFixed(1),
+    });
+  }
+}
+
 export function stageShot(name, game) {
   const track = game.track;
   const player = game.player;
@@ -120,12 +214,21 @@ export function stageShot(name, game) {
     return;
   }
 
-  // cover & telemetry: 6-30 m sebelum garis finis di lap 1/2, kamera garis finis.
+  if (name === 'telemetry') {
+    // Shot telemetri = momen drift di tikungan (panel insinyur menganalisis
+    // drift yang SEDANG terlihat: jejak ban, debu, sudut selip).
+    game.resetToGrid();
+    stageDrift(game);
+    game.setCameraMode('drift-front');
+    game.openTelemetry();
+    return;
+  }
+
+  // cover: 6-30 m sebelum garis finis di lap 1/2, kamera garis finis.
   game.resetToGrid();
   game.setCameraMode('cover-front');
   stageCover(game);
   // stageCover memanggil resetToGrid (pass 2) yang me-reset cameraMode ke
   // 'dolly' — setel ulang ke cover-front supaya paint memakai kamera garis finis.
   game.setCameraMode('cover-front');
-  if (name === 'telemetry') game.openTelemetry();
 }

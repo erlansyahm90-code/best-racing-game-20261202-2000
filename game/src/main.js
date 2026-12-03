@@ -79,11 +79,11 @@ const confetti = (() => {
 
 // Jejak selip + debu drift (P5): jejak ban gelap yang menetap di aspal + awan debu
 // supaya drift dan kecepatan terbaca di frame tanpa suara.
-const SKID_MAX = 240;
+const SKID_MAX = 420;
 const skidPool = [];
 {
-  const geo = new THREE.PlaneGeometry(0.55, 1.5);
-  const mat = new THREE.MeshBasicMaterial({ color: 0x0a0a0c, transparent: true, opacity: 0.55 });
+  const geo = new THREE.PlaneGeometry(0.8, 1.9);
+  const mat = new THREE.MeshBasicMaterial({ color: 0x050506, transparent: true, opacity: 0.8 });
   for (let i = 0; i < SKID_MAX; i += 1) {
     const m = new THREE.Mesh(geo, mat);
     m.rotation.x = -Math.PI / 2;
@@ -101,14 +101,29 @@ const dustPos = new Float32Array(DUST_MAX * 3);
 const dustLife = new Float32Array(DUST_MAX);
 for (let i = 0; i < DUST_MAX; i += 1) dustPos[i * 3 + 1] = -10;
 dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+// Tekstur sprite radial lembut untuk debu: tanpa ini PointsMaterial tampil
+// sebagai KOTAK kaku raksasa bila partikel dekat kamera (pernah menutupi
+// separuh frame shot drift).
+const dustTexture = (() => {
+  const c = document.createElement('canvas');
+  c.width = 64; c.height = 64;
+  const g = c.getContext('2d');
+  const grad = g.createRadialGradient(32, 32, 2, 32, 32, 30);
+  grad.addColorStop(0, 'rgba(255,255,255,0.85)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(c);
+})();
 const dust = new THREE.Points(dustGeo, new THREE.PointsMaterial({
-  color: 0xc9b18a, size: 1.6, transparent: true, opacity: 0.55,
+  color: 0xd8c49a, size: 2.6, transparent: true, opacity: 0.5,
+  map: dustTexture, depthWrite: false,
 }));
 scene.add(dust);
 let dustIdx = 0;
 
-function leaveSkidAndDust(car) {
-  // Dua jejak roda belakang + partikel debu per langkah saat drift.
+function leaveSkidAndDust(car, puffs = 2) {
+  // Dua jejak roda belakang + partikel debu per langkah saat drift/slide.
   const fx = Math.sin(car.heading); const fz = Math.cos(car.heading);
   const rx = Math.cos(car.heading); const rz = -Math.sin(car.heading);
   for (const side of [-0.95, 0.95]) {
@@ -117,7 +132,7 @@ function leaveSkidAndDust(car) {
     m.rotation.z = car.heading;
     m.visible = true;
   }
-  for (let k = 0; k < 2; k += 1) {
+  for (let k = 0; k < puffs; k += 1) {
     const i = dustIdx % DUST_MAX; dustIdx += 1;
     dustPos[i * 3] = car.pos.x - fx * 1.6 + (Math.random() - 0.5) * 1.5;
     dustPos[i * 3 + 1] = 0.4 + Math.random() * 0.5;
@@ -239,6 +254,7 @@ function whySlowing(car, brakeDelta) {
   const avg = (car.tyre[0] + car.tyre[1] + car.tyre[2] + car.tyre[3]) / 4;
   if (car.offTrack) return { text: 'Keluar trek: drag +5,5 m/s², ban terkikis 0,5%/dtk.', slowing: true };
   if (car.drifting) return { text: 'Drift aktif: ban terkikis 0,85%/dtk, grip lateral rendah.', slowing: true };
+  if (car.sliding) return { text: 'Menikung keras: mobil meluncur — grip lateral jenuh, jejak ban tertinggal di aspal.', slowing: true };
   if (avg < 55) return { text: `Ban aus (${avg.toFixed(0)}%): grip −${((100 - avg) * 0.28).toFixed(1)}%, rem lebih awal.`, slowing: true };
   if (car.fuel < 20) return { text: 'Bahan bakar menipis: hemat gas, power turun bila habis.', slowing: true };
   if (car.damage > 10) return { text: `Damage ${car.damage.toFixed(0)}%: power −${(car.damage * 0.4).toFixed(1)}%.`, slowing: true };
@@ -302,10 +318,14 @@ function stepRace(dt) {
   updateSlipstream(cars);
   ghost.update(raceTime, (player.tyre[0] + player.tyre[1] + player.tyre[2] + player.tyre[3]) / 4);
 
-  // Jejak selip + debu saat ada mobil yang drift (P5).
+  // Jejak selip + debu saat ada mobil yang drift ATAU meluncur menikung
+  // keras (P5): jejak ban harus terbaca di frame diam, bukan hanya di video.
   skidTick += 1;
-  if (skidTick % 3 === 0) {
-    for (const car of cars) if (car.drifting) leaveSkidAndDust(car);
+  if (skidTick % 2 === 0) {
+    for (const car of cars) {
+      if (car.drifting) leaveSkidAndDust(car, 3);
+      else if (car.sliding) leaveSkidAndDust(car, 2);
+    }
   }
   updateDust(dt);
 
@@ -359,6 +379,23 @@ function updateCamera(dt) {
       player.pos.z + Math.cos(player.heading) * 5,
     );
     camera.fov += (58 - camera.fov) * Math.min(1, dt * 2);
+    camera.updateProjectionMatrix();
+    return;
+  }
+  if (cameraMode === 'drift-front') {
+    // Kamera depan 3/4 RENDAH di depan-kanan mobil: mobil mendekat menyamping
+    // (drift), jejak ban + debu membentang ke belakang lewat tikungan —
+    // gerak terbaca penuh dalam satu frame diam.
+    const fx = Math.sin(player.heading);
+    const fz = Math.cos(player.heading);
+    const rx = Math.cos(player.heading);
+    const rz = -Math.sin(player.heading);
+    camera.position.set(
+      player.pos.x + fx * 13 + rx * 5.5, 2.8,
+      player.pos.z + fz * 13 + rz * 5.5,
+    );
+    camera.lookAt(player.pos.x, 1.1, player.pos.z);
+    camera.fov += (64 - camera.fov) * Math.min(1, dt * 2);
     camera.updateProjectionMatrix();
     return;
   }
@@ -462,6 +499,19 @@ function renderFrame() {
   })();
   const brakeDelta = (idealBrake !== null && actualBrake !== null)
     ? actualBrake - idealBrake : null;
+  // Delta sektor (dipakai lap 1, dan lap 2+ sebelum akumulasi Δ LAP valid):
+  // sektor terakhir pemain vs sektor terbaik lapangan di sektor yang sama.
+  let sectorDelta = null;
+  if (player.lastSectorDur > 0 && player.lastSectorIdx >= 0) {
+    let fieldBest = Infinity;
+    for (const c of cars) {
+      const b = c.bestSector[player.lastSectorIdx];
+      if (b > 0 && b < fieldBest) fieldBest = b;
+    }
+    if (Number.isFinite(fieldBest)) {
+      sectorDelta = { delta: player.lastSectorDur - fieldBest, sector: player.lastSectorIdx };
+    }
+  }
   telemetry.update({
     nextCorner,
     idealBrake,
@@ -470,6 +520,9 @@ function renderFrame() {
     gapAhead, gapBehind,
     slipstream: player.slipstream,
     bestLap: player.bestLap,
+    lapDelta: player.lapSectorDelta,
+    lapDeltaValid: player.lapDeltaValid,
+    sectorDelta,
     lapElapsed: raceTime - player.lapStart,
     fuel: player.fuel,
     speed: player.speed,
@@ -518,6 +571,8 @@ const game = {
     for (let i = 0; i < steps; i += 1) stepRace(STEP);
   },
   setCameraMode(mode) { cameraMode = mode; },
+  clearMessage() { message = null; },
+  ageDust(dt) { updateDust(dt); },
   openTelemetry() { telemetry.toggle(true); },
   renderOnce() { updateCamera(0.5); renderFrame(); },
   finishNow() { if (phase === 'race') finishRace(); },

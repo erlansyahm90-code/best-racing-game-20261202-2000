@@ -63,7 +63,11 @@ export function aiInput(car, track, ref, dt, hero) {
     throttle = 0;
     brake = Math.min(1, (car.speed - targetSpeed) / 8 + 0.35);
   }
-  // Rem tangan hanya di tikungan sangat tajam saat terlalu cepat.
+  // Rem tangan hanya di tikungan paling tajam saat masuk jauh terlalu cepat.
+  // Ambang longgar pernah dicoba (0,0048/1,18): ban lapangan aus tak merata,
+  // spread finis meledak 3,34 -> 15,04 dtk dan cover kehilangan rombongan —
+  // drift visual cukup dibawa slide menikung keras (physics.sliding), rem
+  // tangan tetap langka dan spesial.
   const handbrake = Math.abs(ahead.curv) > 0.006 && car.speed > targetSpeed * 1.35;
 
   // Sedikit variasi manusiawi per pembalap (deterministik dari indeks).

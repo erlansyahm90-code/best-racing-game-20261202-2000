@@ -40,9 +40,11 @@ export function createTelemetry() {
     set('tel-gap-ahead', data.gapAhead !== null ? `+${data.gapAhead.toFixed(2)} dtk` : 'P1');
     set('tel-gap-behind', data.gapBehind !== null ? `−${data.gapBehind.toFixed(2)} dtk` : '—');
     set('tel-slip', data.slipstream ? 'YA — drag −45%, +1,6 m/s²' : 'TIDAK');
-    set('tel-lapdelta', data.bestLap > 0
-      ? `${(data.lapElapsed - data.bestLap) >= 0 ? '+' : '−'}${Math.abs(data.lapElapsed - data.bestLap).toFixed(2)} dtk vs BEST`
-      : 'lap pertama — belum ada pembanding');
+    set('tel-lapdelta', data.bestLap > 0 && data.lapDeltaValid
+      ? `${data.lapDelta >= 0 ? '+' : '−'}${Math.abs(data.lapDelta).toFixed(2)} dtk vs BEST (akumulasi per sektor)`
+      : data.sectorDelta
+        ? `sektor ${data.sectorDelta.sector + 1}: ${data.sectorDelta.delta >= 0 ? '+' : '−'}${Math.abs(data.sectorDelta.delta).toFixed(2)} dtk vs sektor terbaik lapangan`
+        : 'belum ada sektor selesai di lap ini');
     set('tel-fuel', `${data.fuel.toFixed(0)}% — ${data.fuel > 20 ? 'cukup untuk finis' : 'HEMAT GAS!'}`);
     set('tel-speed', `${Math.round(data.speed * 3.6)} km/jam  •  top ${Math.round(data.topSpeed * 3.6)} km/jam`);
     set('tel-damage', `${data.damage.toFixed(0)}% — power −${(data.damage * 0.4).toFixed(1)}%`);

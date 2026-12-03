@@ -20,6 +20,10 @@ export function makeCarState(spec, index) {
     speed: 0,
     s: 0, sampleIndex: 0, lat: 0,
     lap: 1, totalProgress: 0, prevS: 0,
+    sliding: false,
+    sectorIdx: 0, sectorStart: 0, lastSectorDur: 0, lastSectorIdx: -1,
+    bestSector: [0, 0, 0], curLapSectors: [0, 0, 0], bestLapSectors: [0, 0, 0],
+    lapSectorDelta: 0, lapDeltaValid: false, bestLapNumber: 0,
     tyre: [100, 100, 100, 100], // FL FR RL RR dalam %
     fuel: 100,
     damage: 0,
@@ -58,6 +62,12 @@ export function placeOnGrid(car, track, slot, totalCars) {
   // Flag per-langkah harus nol saat start (kalau tidak, langkah pertama pass
   // berikutnya memakai nilai basi dari balapan sebelumnya).
   car.drifting = false; car.offTrack = false; car.slipstream = false; car.brakeHeld = false;
+  car.sliding = false;
+  car.sectorIdx = Math.floor((car.s / track.length) * 3) % 3;
+  car.sectorStart = 0; car.lastSectorDur = 0; car.lastSectorIdx = -1;
+  car.bestSector = [0, 0, 0]; car.curLapSectors = [0, 0, 0];
+  car.bestLapSectors = [0, 0, 0]; car.lapSectorDelta = 0;
+  car.lapDeltaValid = false; car.bestLapNumber = 0;
 }
 
 // Satu langkah fisika. input: {throttle 0..1, brake 0..1, steer -1..1, handbrake bool}
@@ -96,8 +106,11 @@ export function stepCar(car, dt, input, track, raceTime) {
   car.vel.z += (targetVz - car.vel.z) * k;
   car.pos.x += car.vel.x * dt;
   car.pos.z += car.vel.z * dt;
-  car.drifting = input.handbrake && car.speed > 12
-    && Math.abs(car.vel.x * fz - car.vel.z * fx) > 3;
+  const latSpeed = Math.abs(car.vel.x * fz - car.vel.z * fx);
+  car.drifting = input.handbrake && car.speed > 12 && latSpeed > 3;
+  // Meluncur (slide) juga terjadi tanpa rem tangan: menikung keras sampai ban
+  // kehilangan grip lateral. Inilah yang meninggalkan jejak ban di aspal.
+  car.sliding = car.speed > 15 && latSpeed > 2.5;
 
   // Posisi di trek: sampel terdekat + offset lateral.
   const near = track.nearestS(car.pos.x, car.pos.z, car.sampleIndex);
@@ -112,6 +125,37 @@ export function stepCar(car, dt, input, track, raceTime) {
   if (dS < -track.length / 2) dS += track.length;
   car.totalProgress += dS;
 
+  // Timing sektor (3 sektor per lap) — berjalan SEBELUM deteksi garis finis
+  // supaya sektor 3 lap yang baru selesai tercatat lebih dulu. Dua guna:
+  // (a) lap 1: delta sektor terakhir vs sektor terbaik lapangan;
+  // (b) lap 2+: Δ LAP akumulasi per sektor vs sektor-sektor lap terbaik
+  //     sendiri (tidak pernah absurd seperti selisih lap penuh di awal lap).
+  // Sektor parsial dari grid (start di sektor 3, hanya puluhan meter) dibuang
+  // lewat syarat durasi masuk akal 15–90 dtk.
+  const secIdx = Math.floor((car.s / track.length) * 3) % 3;
+  if (secIdx !== car.sectorIdx) {
+    const dur = raceTime - car.sectorStart;
+    if (dur > 15 && dur < 90) {
+      car.lastSectorDur = dur;
+      car.lastSectorIdx = car.sectorIdx;
+      car.curLapSectors[car.sectorIdx] = dur;
+      if (car.bestSector[car.sectorIdx] === 0 || dur < car.bestSector[car.sectorIdx]) {
+        car.bestSector[car.sectorIdx] = dur;
+      }
+      if (car.bestLapSectors[car.sectorIdx] > 0) {
+        // Sektor 0 lap 1 terkontaminasi start berdiri (akselerasi dari grid)
+        // — jangan bandingkan sektor 0 lap berikutnya dengannya.
+        const startContaminated = car.sectorIdx === 0 && car.bestLapNumber === 1;
+        if (!startContaminated) {
+          car.lapSectorDelta += dur - car.bestLapSectors[car.sectorIdx];
+          car.lapDeltaValid = true;
+        }
+      }
+    }
+    car.sectorIdx = secIdx;
+    car.sectorStart = raceTime;
+  }
+
   // Deteksi melewati garis finis (s membungkus dari akhir ke awal).
   if (car.prevS > track.length - 60 && car.s < 60 && raceTime > 5) {
     car.lap += 1;
@@ -119,7 +163,14 @@ export function stepCar(car, dt, input, track, raceTime) {
     car.lapStart = raceTime;
     car.lastLapTime = lapTime;
     car.lapTimes.push(lapTime);
-    if (lapTime > 0 && (car.bestLap === 0 || lapTime < car.bestLap)) car.bestLap = lapTime;
+    if (lapTime > 0 && (car.bestLap === 0 || lapTime < car.bestLap)) {
+      car.bestLap = lapTime;
+      car.bestLapSectors = [...car.curLapSectors];
+      car.bestLapNumber = car.lap - 1; // nomor lap yang baru saja selesai
+    }
+    car.curLapSectors = [0, 0, 0];
+    car.lapSectorDelta = 0;
+    car.lapDeltaValid = false;
   }
 
   // Keausan ban: dasar + menikung keras + drift + off-track.

@@ -109,11 +109,29 @@ export function createHud(track) {
       el('hud-gap-behind').textContent = player.finished ? '—'
         : behind ? `BELAKANG −${gapBehind.toFixed(2)} dtk` : '—';
       // Delta lap vs best lap (hijau lebih cepat, merah lebih lambat).
-      const lapElapsed = raceTime - player.lapStart;
-      const delta = player.bestLap > 0 ? lapElapsed - player.bestLap : 0;
+      // Lap 1 belum punya best lap: tampilkan Δ SEKTOR — sektor terakhir
+      // pemain vs sektor terbaik lapangan di sektor yang sama (angka nyata
+      // sejak sektor pertama selesai, bukan strip kosong).
+      let delta = 0;
+      let deltaText = 'Δ LAP —';
+      if (player.bestLap > 0 && player.lapDeltaValid) {
+        // Akumulasi per sektor vs lap terbaik: stabil sepanjang lap,
+        // tidak melompat absurd tepat sesudah melewati garis finis.
+        delta = player.lapSectorDelta;
+        deltaText = `Δ LAP ${fmtDelta(delta)}`;
+      } else if (player.lastSectorDur > 0 && player.lastSectorIdx >= 0) {
+        let fieldBest = Infinity;
+        for (const c of cars) {
+          const b = c.bestSector[player.lastSectorIdx];
+          if (b > 0 && b < fieldBest) fieldBest = b;
+        }
+        if (Number.isFinite(fieldBest)) {
+          delta = player.lastSectorDur - fieldBest;
+          deltaText = `Δ SEKTOR ${fmtDelta(delta)}`;
+        }
+      }
       const deltaEl = el('hud-delta');
-      deltaEl.textContent = player.finished ? 'FINIS ✓'
-        : player.bestLap > 0 ? `Δ LAP ${fmtDelta(delta)}` : 'Δ LAP —';
+      deltaEl.textContent = player.finished ? 'FINIS ✓' : deltaText;
       deltaEl.style.color = delta <= 0 ? '#37d67a' : '#ff5a4e';
       // Ban per roda + bahan bakar.
       const names = ['FL', 'FR', 'RL', 'RR'];
@@ -129,7 +147,7 @@ export function createHud(track) {
       el('fuel-t').textContent = `FUEL ${Math.round(player.fuel)}%`;
       el('hud-damage').textContent = `DMG ${Math.round(player.damage)}%`;
       el('hud-slip').textContent = player.slipstream ? 'SLIPSTREAM: YA' : 'SLIPSTREAM: —';
-      el('hud-drift').textContent = player.drifting ? 'DRIFT!' : '';
+      el('hud-drift').textContent = player.drifting ? 'DRIFT!' : player.sliding ? 'SLIDE!' : '';
       el('hud-nitro').textContent = player.nitro > 0 ? 'NITRO!' : '';
       // Tikungan berikutnya.
       if (state.nextCorner) {
